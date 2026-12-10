@@ -52,15 +52,15 @@ function addPlayer(room, user) {
   const player = room.players.find(item => item.id === user.id);
   if (player) { player.name = user.name; return; }
   if (room.phase === 'playing') fail('กำลังเล่นอยู่ ลองเข้าหลังจบรอบ', 409);
-  if (room.players.length >= 8) fail('ห้องเต็มแล้ว', 409);
-  room.players.push({ ...user, score: 0, cards: [], done: false, change: 0 });
+  if (room.players.length >= 20) fail('ห้องเต็มแล้ว', 409);
+  room.players.push({ ...user, coins: 500, bet: 0, cards: [], done: false, change: 0 });
 }
 function view(room, id) {
   return {
-    code: room.code, round: room.round, phase: room.phase, me: id, host: room.host, dealer: room.dealer,
+    code: room.code, round: room.round, phase: room.phase, limit: room.limit, requests: room.requests, remaining: room.deck?.length || 0, me: id, host: room.host, dealer: room.dealer,
     players: room.players.map(player => {
       const visible = player.id === id || room.phase === 'result';
-      return { id: player.id, name: player.name, score: player.score, done: player.done,
+      return { id: player.id, name: player.name, coins: player.coins, bet: player.bet, done: player.done,
         cards: visible ? player.cards : player.cards.map(() => null),
         hand: visible && player.cards.length ? hand(player.cards) : null,
         change: room.phase === 'result' ? player.change : null };
@@ -72,44 +72,101 @@ function finishIfReady(room) {
   const dealer = room.players.find(player => player.id === room.dealer);
   const house = hand(dealer.cards);
   for (const player of room.players) {
-    if (player === dealer) continue;
+    if (player === dealer || !player.bet) continue;
     const own = hand(player.cards);
     const comparison = Number(own.pok) - Number(house.pok) || own.points - house.points;
-    player.change = comparison > 0 ? own.multiplier : comparison < 0 ? -house.multiplier : 0;
-    player.score += player.change;
+    player.change = player.bet * (comparison > 0 ? own.multiplier : comparison < 0 ? -house.multiplier : 0);
+    player.coins += player.change;
     dealer.change -= player.change;
   }
-  dealer.score += dealer.change;
+  dealer.coins += dealer.change;
   room.phase = 'result';
 }
-function move(room, user, action) {
+function prepare(room) {
+  const dealer = room.players.find(item => item.id === room.dealer);
+  room.phase = 'waiting';
+  room.deck = [];
+  room.limit = Math.max(1, Math.min(room.limit, Math.floor(dealer.coins / 3)));
+  for (const item of room.players) Object.assign(item, { bet: 0, cards: [], done: false, change: 0 });
+}
+function move(room, user, action, data) {
+  if (data?.round !== room.round || data?.phase !== room.phase) fail('สถานะโต๊ะเปลี่ยนแล้ว ลองอีกครั้ง', 409);
   const player = room.players.find(item => item.id === user.id);
-  if (action === 'start' || action === 'reset') {
-    if (room.host !== user.id) fail('เฉพาะเจ้าของห้อง', 403);
-    if (action === 'reset') {
-      if (room.phase !== 'playing') fail('ไม่มีรอบให้ยกเลิก', 409);
-      room.phase = 'waiting';
-      room.dealer = null;
-      for (const item of room.players) Object.assign(item, { cards: [], done: false, change: 0 });
+  const dealer = room.players.find(item => item.id === room.dealer);
+  if (action === 'reset') {
+    if (room.host !== user.id && room.dealer !== user.id) fail('เฉพาะเจ้าของห้องหรือเจ้ามือ', 403);
+    if (room.phase !== 'playing') fail('ไม่มีรอบให้ยกเลิก', 409);
+    prepare(room);
+    return;
+  }
+  if (['limit', 'bet', 'request', 'dealer', 'prepare', 'start'].includes(action)) {
+    if (room.phase === 'playing') fail('รอให้จบรอบก่อน', 409);
+    if (action === 'request') {
+      if (player === dealer) fail('คุณเป็นเจ้ามืออยู่แล้ว');
+      if (room.requests.includes(user.id)) room.requests = room.requests.filter(id => id !== user.id);
+      else room.requests.push(user.id);
       return;
     }
-    if (room.players.length < 2) fail('ต้องมีผู้เล่นอย่างน้อย 2 คน');
-    if (room.phase === 'playing') fail('รอบนี้ยังเล่นอยู่', 409);
+    if (action === 'dealer') {
+      if (room.host !== user.id && dealer !== player) fail('เฉพาะเจ้าของห้องหรือเจ้ามือ', 403);
+      const next = room.players.find(item => item.id === data?.playerId);
+      if (!next) fail('ไม่พบผู้เล่น');
+      if (next.coins < 3) fail('เจ้ามือต้องมีอย่างน้อย 3 เหรียญ');
+      room.dealer = next.id;
+      room.requests = room.requests.filter(id => id !== next.id);
+      prepare(room);
+      return;
+    }
+    if (action === 'bet') {
+      if (room.phase !== 'waiting' || player === dealer) fail('ยังลงเหรียญไม่ได้', 409);
+      const amount = data?.amount;
+      if (!Number.isSafeInteger(amount) || amount < 0 || amount > room.limit) fail('เกินลิมิตต่อมือ');
+      if (amount * 3 > player.coins) fail('เหรียญไม่พอเผื่อ 3 เด้ง');
+      const otherBets = room.players.reduce((total, item) => total + (item === player ? 0 : item.bet), 0);
+      if ((otherBets + amount) * 3 > dealer.coins) fail('เหรียญเจ้ามือค้ำไม่พอ ลองลดจำนวน');
+      player.bet = amount;
+      return;
+    }
+    if (player !== dealer) fail('เฉพาะเจ้ามือ', 403);
+    if (action === 'prepare') {
+      if (room.phase !== 'result') fail('โต๊ะกำลังรอแจกไพ่', 409);
+      prepare(room);
+      return;
+    }
+    if (room.phase !== 'waiting') fail('เปิดรับเหรียญรอบใหม่ก่อน', 409);
+    if (action === 'limit') {
+      const amount = data?.amount;
+      if (!Number.isSafeInteger(amount) || amount < 1 || amount > Math.floor(dealer.coins / 3)) {
+        fail('ลิมิตต้องอยู่ระหว่าง 1 ถึง ' + Math.floor(dealer.coins / 3) + ' เหรียญ');
+      }
+      if (room.players.some(item => item.bet > amount)) fail('มีผู้เล่นลงเกินลิมิตใหม่นี้ ให้ปรับยอดก่อน');
+      room.limit = amount;
+      return;
+    }
+    if (!room.players.some(item => item.bet > 0)) fail('รอให้เพื่อนลงเหรียญอย่างน้อย 1 คน');
     room.deck = makeDeck();
-    room.dealer = room.players[room.round % room.players.length].id;
     room.round++;
     room.phase = 'playing';
     for (const item of room.players) {
-      item.cards = [room.deck.pop(), room.deck.pop()];
-      item.done = hand(item.cards).pok;
+      if (item === dealer || item.bet > 0) {
+        item.cards = [room.deck.pop(), room.deck.pop()];
+        item.done = hand(item.cards).pok;
+      } else {
+        item.cards = [];
+        item.done = true;
+      }
       item.change = 0;
     }
     finishIfReady(room);
     return;
   }
   if (room.phase !== 'playing' || player.done) fail('เลือกไปแล้วหรือจบรอบแล้ว', 409);
-  if (user.id === room.dealer && room.players.some(item => item !== player && !item.done)) fail('รอผู้เล่นคนอื่นก่อน', 409);
-  if (action === 'draw') player.cards.push(room.deck.pop());
+  if (player === dealer && room.players.some(item => item !== player && !item.done)) fail('รอผู้เล่นคนอื่นก่อน', 409);
+  const reserve = player !== dealer && !dealer.done ? 1 : 0;
+  if (action === 'draw') {
+    if (room.deck.length <= reserve) fail('ไพ่จั่วหมดแล้ว ให้กดอยู่', 409);
+    player.cards.push(room.deck.pop());
+  }
   player.done = true;
   finishIfReady(room);
 }
@@ -143,22 +200,23 @@ createServer(async (req, res) => {
       if (rooms.size >= 500) fail('ห้องเต็มชั่วคราว ลองใหม่อีกครั้ง', 503);
       let code;
       do { code = randomInt(100000, 1000000).toString(); } while (rooms.has(code));
-      const room = { code, round: 0, phase: 'waiting', host: user.id, dealer: null, players: [], touched: Date.now() };
+      const room = { code, round: 0, phase: 'waiting', host: user.id, dealer: user.id, limit: 10, requests: [], players: [], touched: Date.now() };
       addPlayer(room, user);
       rooms.set(code, room);
       return send(res, view(room, user.id), 201);
     }
-    const route = path.match(/^\/api\/rooms\/(\d{6})(?:\/(join|draw|stand|start|reset))?$/);
+    const route = path.match(/^\/api\/rooms\/(\d{6})(?:\/(join|draw|stand|start|reset|limit|bet|request|dealer|prepare))?$/);
     if (!route) fail('ไม่พบหน้านี้', 404);
     const [, code, action] = route;
-    if (req.method === 'POST' && action) await input(req);
+    let data;
+    if (req.method === 'POST' && action) data = await input(req);
     else if (req.method !== 'GET' || action) fail('คำสั่งไม่ถูกต้อง', 405);
     const room = rooms.get(code);
     if (!room) fail('ไม่พบห้องนี้ ลองเช็กรหัสหรือสร้างห้องใหม่', 404);
     if (action === 'join') addPlayer(room, user);
     else {
       if (!room.players.some(player => player.id === user.id)) fail('กดเข้าห้องก่อน', 403);
-      if (action) move(room, user, action);
+      if (action) move(room, user, action, data);
     }
     room.touched = Date.now();
     return send(res, view(room, user.id));

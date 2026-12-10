@@ -48,51 +48,119 @@ function handLabel(hand) {
   return (hand.pok ? 'ป๊อก ' + hand.points : hand.points + ' แต้ม')
     + (hand.multiplier > 1 ? ' · ' + hand.multiplier + ' เด้ง' : '');
 }
-function action(label, name, options = {}) {
-  const button = make('button', label, options.secondary ? 'secondary' : '');
+function submitMove(name, data = {}) {
+  return run(async () => {
+    const { code, round, phase } = room;
+    show(await api('/rooms/' + code + '/' + name, { ...data, round, phase }));
+  });
+}
+function action(label, name, secondary = false, disabled = false) {
+  const button = make('button', label, secondary ? 'secondary' : '');
   button.type = 'button';
-  button.disabled = Boolean(options.disabled);
-  button.addEventListener('click', () => run(async () => {
-    show(await api('/rooms/' + room.code + '/' + name, {}));
-  }));
+  button.disabled = disabled;
+  button.addEventListener('click', () => submitMove(name));
   return button;
+}
+function seat(player, state) {
+  const node = make('div', '', 'seat');
+  if (player.id === state.me) node.classList.add('is-me');
+  if (player.id === state.dealer) node.classList.add('is-dealer');
+  const role = (player.id === state.me ? ' · คุณ' : '') + (player.id === state.dealer ? ' · เจ้า' : '');
+  const name = make('strong', player.name + role);
+  name.title = player.name + role;
+  const delta = player.change ? ' (' + (player.change > 0 ? '+' : '') + player.change + ')' : '';
+  node.append(name, make('small', player.coins + ' เหรียญ' + delta));
+  if (player.cards.length) node.append(cards(player.cards));
+  const detail = handLabel(player.hand) || (state.phase === 'playing' && !player.bet && player.id !== state.dealer
+    ? 'พักรอบนี้' : player.bet ? 'ลง ' + player.bet : '');
+  if (detail) node.append(make('small', detail));
+  if (state.requests.includes(player.id)) node.append(make('small', 'ขอเป็นเจ้ามือ'));
+  return node;
+}
+function setInput(id, value, max) {
+  const input = get(id);
+  if (max !== undefined) input.max = max;
+  if (input.dataset.saved !== String(value)) {
+    input.value = value;
+    input.dataset.saved = value;
+  }
 }
 function show(next) {
   if (JSON.stringify(next) === JSON.stringify(room)) return;
+  const previous = room;
   room = next;
   get('lobby').hidden = true;
   get('game').hidden = false;
   get('room-code').textContent = room.code;
   const me = room.players.find(player => player.id === room.me);
+  const dealer = room.players.find(player => player.id === room.dealer);
+  const isDealer = room.me === room.dealer;
   const host = room.host === room.me;
-  const dealerWaiting = room.me === room.dealer && room.players.some(player => player.id !== room.me && !player.done);
-  const status = room.phase === 'waiting' ? 'ส่งรหัสให้เพื่อนเข้าห้อง'
-    : room.phase === 'result' ? 'รอบ ' + room.round + ' · เปิดไพ่แล้ว'
-    : 'รอบ ' + room.round + ' · ' + (me.done ? 'รอเปิดไพ่' : dealerWaiting ? 'รอผู้เล่นคนอื่น' : 'เลือกจั่วหรืออยู่');
+  const waiting = room.phase === 'waiting';
+  const playing = room.phase === 'playing';
+  const dealerWaiting = isDealer && room.players.some(player => player.id !== room.me && !player.done);
+  const canDraw = room.remaining > (!isDealer && !dealer.done ? 1 : 0);
+  const status = waiting ? 'เปิดรับเหรียญ' : !playing ? 'รอบ ' + room.round + ' · เปิดไพ่แล้ว'
+    : 'รอบ ' + room.round + ' · ' + (!me.cards.length ? 'พักรอบนี้' : me.done ? 'รอเปิดไพ่' : dealerWaiting ? 'รอผู้เล่นคนอื่น' : canDraw ? 'เลือกจั่วหรืออยู่' : 'ไพ่จั่วสำหรับคุณหมดแล้ว');
   get('status').textContent = status;
-  get('mine').replaceChildren();
+  const total = room.players.reduce((sum, player) => sum + player.bet, 0);
+  const info = [room.players.length + '/20 คน', 'ลิมิต ' + room.limit, 'ลงรวม ' + total, playing ? 'ไพ่เหลือ ' + room.remaining : ''];
+  get('table-info').textContent = info.filter(Boolean).join(' · ');
+  get('table-scroll').classList.toggle('wide-table', room.players.length > 8);
+  const others = room.players.filter(player => player.id !== room.me);
+  const columns = Math.ceil(room.players.length / 2);
+  get('felt').style.setProperty('--table-width', Math.max(300, columns * 82 + 44) + 'px');
+  get('felt').style.setProperty('--seats', Math.max(1, columns));
+  get('seats-top').replaceChildren(...others.slice(0, columns).map(player => seat(player, room)));
+  get('seats-bottom').replaceChildren(...[me, ...others.slice(columns)].map(player => seat(player, room)));
+  get('mine').replaceChildren(make('strong', 'คุณมี ' + me.coins + ' เหรียญ'));
   if (me.cards.length) get('mine').append(cards(me.cards), make('strong', handLabel(me.hand)));
+
+  get('bet-form').hidden = !waiting || isDealer;
+  get('limit-form').hidden = !waiting || !isDealer;
+  if (previous?.code !== room.code || previous.phase !== room.phase || previous.dealer !== room.dealer) {
+    delete get('bet').dataset.saved;
+    delete get('limit').dataset.saved;
+  }
+  if (waiting) {
+    setInput('bet', me.bet, Math.min(room.limit, Math.floor(me.coins / 3)));
+    setInput('limit', room.limit, Math.floor(me.coins / 3));
+  }
+
   const actions = get('actions');
   actions.replaceChildren();
-  if (room.phase === 'playing') {
-    if (!me.done && !dealerWaiting) actions.append(action('จั่ว 1 ใบ', 'draw'), action('อยู่', 'stand', { secondary: true }));
-    if (host) actions.append(action('ยกเลิกรอบนี้', 'reset', { secondary: true }));
-  } else if (host) {
-    actions.append(action(room.phase === 'waiting' ? 'แจกไพ่' : 'เริ่มรอบถัดไป', 'start', { disabled: room.players.length < 2 }));
+  if (playing) {
+    if (!me.done && !dealerWaiting) actions.append(action('จั่ว 1 ใบ', 'draw', false, !canDraw), action('อยู่', 'stand', true));
+    if (host || isDealer) actions.append(action('ยกเลิกรอบนี้', 'reset', true));
+  } else if (isDealer) {
+    actions.append(waiting ? action('แจกไพ่', 'start', false, !total) : action('เปิดรับเหรียญรอบใหม่', 'prepare'));
+  } else {
+    actions.append(action(room.requests.includes(room.me) ? 'ยกเลิกคำขอเป็นเจ้า' : 'ขอเป็นเจ้ามือ', 'request', true, me.coins < 3 && !room.requests.includes(room.me)));
   }
-  get('players').replaceChildren(...room.players.map(player => {
-    const row = make('div', '', 'player');
-    const label = make('div');
-    const roles = (player.id === room.me ? ' · คุณ' : '') + (player.id === room.dealer ? ' · เจ้ามือ' : '');
-    label.append(make('strong', player.name + roles));
-    const delta = player.change ? ' (' + (player.change > 0 ? '+' : '') + player.change + ')' : '';
-    const detail = [player.score + ' คะแนน' + delta, handLabel(player.hand), room.phase === 'playing' && player.done ? 'เลือกแล้ว' : ''].filter(Boolean);
-    label.append(make('small', detail.join(' · ')));
-    row.append(label);
-    if (player.id !== room.me && player.cards.length) row.append(cards(player.cards));
-    return row;
+  const choices = room.players.filter(player => player.id !== room.dealer && player.coins >= 3)
+    .sort((a, b) => Number(room.requests.includes(b.id)) - Number(room.requests.includes(a.id)));
+  get('dealer-form').hidden = playing || (!host && !isDealer) || !choices.length;
+  const select = get('dealer');
+  const selected = select.value;
+  select.replaceChildren(...choices.map(player => {
+    const option = make('option', player.name + (room.requests.includes(player.id) ? ' · ขอเป็นเจ้ามือ' : ''));
+    option.value = player.id;
+    return option;
   }));
+  if (choices.some(player => player.id === selected)) select.value = selected;
 }
+get('bet-form').addEventListener('submit', event => {
+  event.preventDefault();
+  submitMove('bet', { amount: get('bet').valueAsNumber });
+});
+get('limit-form').addEventListener('submit', event => {
+  event.preventDefault();
+  submitMove('limit', { amount: get('limit').valueAsNumber });
+});
+get('dealer-form').addEventListener('submit', event => {
+  event.preventDefault();
+  submitMove('dealer', { playerId: get('dealer').value });
+});
 async function run(task) {
   if (busy) return;
   busy = true;
