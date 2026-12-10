@@ -34,6 +34,56 @@ async function testServer() {
   await start();
   return { base, async restart(){await stop();await start();}, async close(){await stop();await rm(directory,{recursive:true,force:true});} };
 }
+test('both Gao Gae rooms manage private deals, calls, folds and street caps', { timeout:15000 }, async()=>{
+  const server = await testServer();
+  async function request(path, cookie, body, status = 200) {
+    const headers = {'Content-Type':'application/json', ...(cookie ? {Cookie:cookie} : {})};
+    const response = await fetch(server.base + '/api/' + path,{headers,
+      ...(body === undefined ? {} : {method:'POST',body:JSON.stringify(body)})});
+    const data = await response.json();
+    assert.equal(response.status,status,JSON.stringify(data));
+    return {data,cookie:response.headers.get('set-cookie')?.split(';')[0]};
+  }
+  try {
+    const a = (await request('register',null,{name:'Gao A',password:'integration-password'})).cookie;
+    const b = (await request('register',null,{name:'Gao B',password:'integration-password'})).cookie;
+    let state;
+    let route;
+    const move = async (player,action,data={},status=200) => {
+      const result = await request(route+'/'+action,player,{roundId:state.roundId,version:state.version,actionId:randomUUID(),...data},status);
+      if (status === 200) state = result.data;
+    };
+    for (const game of ['gao2','gao3']) {
+      state = (await request('rooms',a,{game},201)).data;
+      route = 'rooms/'+state.code;
+      await move(b,'join');
+      await move(a,'start',{ante:5,raiseLimit:15,raiseCount:1});
+      assert.equal(state.players.find(player=>player.id===state.me).cards.filter(Boolean).length,game === 'gao2' ? 2 : 3);
+      assert.ok(state.players.find(player=>player.id!==state.me).cards.every(card=>card===null));
+      await move(a,'gao-fold',{},409);
+      await move(b,'gao-raise',{amount:16},409);
+      await move(b,'gao-raise',{amount:10});
+      await move(a,'gao-raise',{amount:5},409);
+      await move(a,'gao-call');
+      if (game === 'gao2') {
+        assert.equal(state.gao.street,2);
+        assert.equal(state.gao.pot,30);
+        assert.equal(state.players[0].cards.length,3);
+        await server.restart();
+        state = (await request(route,b)).data;
+        assert.equal(state.gao.options.max,15);
+        await move(b,'gao-raise',{amount:15});
+        await move(a,'gao-fold');
+        assert.equal(state.players[0].folded,true);
+        assert.equal(state.players[0].change,-15);
+      }
+      assert.equal(state.phase,'result');
+      assert.equal(state.players.reduce((sum,player)=>sum+player.coins,0),1000);
+    }
+    const {data} = await request('history',a);
+    assert.deepEqual(data.history.map(item=>item.game),['gao3','gao2']);
+  } finally { await server.close(); }
+});
 test('coin loans are private, retry-safe and survive restart', { timeout:15000 }, async()=>{
   const server = await testServer();
   async function request(path, cookie, body, status = 200) {

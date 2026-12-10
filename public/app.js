@@ -676,6 +676,50 @@ function renderTableSeats() {
   get('seats-top').replaceChildren(...top);
   get('seats-bottom').replaceChildren(...bottom);
 }
+const gaoNames = {gao2:'เก้าเก 2 ใบ',gao3:'เก้าเก 3 ใบ'};
+
+function renderGao() {
+  const { gao, phase, players, me, turn } = room;
+  const current = players.find(player => player.id === turn);
+  const winner = players.find(player => player.id === gao.winner);
+  get('gao-title').textContent = gaoNames[room.game];
+  const street = room.stage === 'GAO_TWO' ? 'ช่วงไพ่ 2 ใบ' : 'ช่วงไพ่ 3 ใบ';
+  const status = phase === 'playing' ? `${street} · ตา${turn === me ? 'ของคุณ' : current?.name || ''}`
+    : winner ? `${winner.name} ชนะตานี้` : 'รอเจ้าของห้องเริ่มตา';
+  get('gao-status').textContent = `${status} · กองกลาง ${gao.pot} เหรียญ`
+    + (phase === 'playing' ? ` · เกได้อีก ${gao.raiseCount-gao.raises} ครั้ง รวม ${gao.raiseLimit-gao.raised} เหรียญ` : '');
+  get('gao-players').replaceChildren(...players.map(player => {
+    const seat = make('li','','gao-player');
+    if (player.id === turn) seat.classList.add('gao-current');
+    const name = player.name + (player.id === me ? ' (คุณ)' : '');
+    seat.append(make('strong',name),make('p',`มี ${player.coins} · ลง ${player.bet} เหรียญ`
+      + (player.folded ? ' · หมอบ' : '') + (player.change === null ? '' : ` · ${player.change > 0 ? '+' : ''}${player.change}`)));
+    if (player.cards.length) seat.append(cards(player.cards));
+    if (player.hand) seat.append(make('small',player.hand.label));
+    return seat;
+  }));
+  get('gao-config').hidden = phase === 'playing' || room.host !== me;
+  const options = gao.options;
+  get('gao-actions').hidden = !options;
+  if (!options) return;
+  get('gao-choices').replaceChildren(
+    action(options.call ? `ตาม ${options.call} เหรียญ` : 'ผ่าน', 'gao-call', false, !options.canCall),
+    action('หมอบ','gao-fold',true));
+  get('gao-raise').hidden = options.max < options.min;
+  const amount = get('gao-amount');
+  amount.min = options.min;
+  amount.max = options.max;
+  get('gao-raise-label').textContent = `เกเพิ่ม ${options.min}–${options.max} เหรียญ`;
+}
+get('gao-config').addEventListener('submit',event => {
+  event.preventDefault();
+  submitMove('start',{ante:get('gao-ante').valueAsNumber,raiseLimit:get('gao-cap').valueAsNumber,raiseCount:get('gao-raises').valueAsNumber});
+});
+get('gao-raise').addEventListener('submit',event => {
+  event.preventDefault();
+  submitMove('gao-raise',{amount:get('gao-amount').valueAsNumber});
+});
+
 function show(next) {
   serverOffset=next.now-Date.now();
   if(room?.code===next.code && room.version>next.version) return;
@@ -694,6 +738,21 @@ function show(next) {
   get('room-code').textContent = room.code;
   get('room-name-title').textContent=room.rules.name;
   connect(room.code);
+  get('game').classList.toggle('gao-mode',Boolean(next.gao));
+  get('gao-table').hidden = !next.gao;
+  if (next.gao) {
+    if (previous?.code !== next.code) {
+      get('gao-config').reset();
+      if (next.gao.ante) {
+        get('gao-ante').value = next.gao.ante;
+        get('gao-cap').value = next.gao.raiseLimit;
+        get('gao-raises').value = next.gao.raiseCount;
+      }
+    }
+    if (previous?.turn !== next.turn || previous?.stage !== next.stage) get('gao-raise').reset();
+    renderGao();
+    return;
+  }
   const me = room.players.find(player => player.id === room.me);
   const leg=chosenLeg();
   const owned=ownLegs();
@@ -828,7 +887,7 @@ get('entry').addEventListener('submit', event => {
     const code = get('code').value.trim();
     if (joining && !/^\d{6}$/.test(code)) throw new Error('ใส่รหัสห้อง 6 หลัก');
     const password=get('room-password').value;
-    show(await (joining ? api('/rooms/'+code+'/join',{password}) : api('/rooms',{password,rules:{name:get('room-name').value}})));
+    show(await (joining ? api('/rooms/'+code+'/join',{password}) : api('/rooms',{password,game:get('room-game').value,rules:{name:get('room-name').value}})));
     get('room-password').value='';
     history.replaceState(null, '', '/?room=' + room.code);
   });
@@ -912,6 +971,10 @@ function poll() {
 setInterval(()=>{
   if(!room) return;
   const remaining = Math.max(0, room.deadline-Date.now()-serverOffset);
+  if (room.gao) {
+    get('gao-clock').textContent = room.deadline ? 'เหลือ '+Math.ceil(remaining/1000)+' วินาที' : '';
+    return;
+  }
   get('timer').textContent=room.deadline?'เหลือ '+Math.ceil(remaining/1000)+' วินาที':'';
   get('turn-clock').textContent=get('timer').textContent;
   for(const ring of document.querySelectorAll('.turn-ring')) ring.style.setProperty('--turn-progress',Math.min(1,remaining/(room.rules.seconds*1000))*100+'%');
@@ -953,6 +1016,7 @@ async function openLoans() {
 }
 get('loans-open').addEventListener('click',openLoans);
 get('table-loans-open').addEventListener('click',openLoans);
+get('gao-loans-open').addEventListener('click',openLoans);
 get('loans-close').addEventListener('click', () => loansDialog.close());
 loansForm.addEventListener('submit', async event => {
   event.preventDefault();
@@ -1181,7 +1245,8 @@ get('profile-button').addEventListener('click',()=>run(async()=>{
     entry.append(make('summary',new Date(item.at).toLocaleString('th-TH')+' · '+(outcomes[item.outcome]||'')+' · '+(item.change>0?'+':'')+item.change+' เหรียญ'));
     const hands=item.hands?.length ? item.hands : [item];
     for(const detail of hands) {
-      const description=handLabel(detail.hand)+(hands.length>1?' · '+(detail.change>0?'+':'')+detail.change+' เหรียญ':'');
+      const description=item.game ? `${gaoNames[item.game]} · ${detail.hand?.label || 'จบก่อนเปิดไพ่ครบ'}`
+        : handLabel(detail.hand)+(hands.length>1?' · '+(detail.change>0?'+':'')+detail.change+' เหรียญ':'');
       entry.append(make('p',(hands.length>1?legLabel(detail)+' · ':'')+description),cards(detail.cards||[]));
     }
     entry.append(make('p','คงเหลือ '+item.coins+' เหรียญ'));

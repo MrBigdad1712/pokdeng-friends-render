@@ -327,3 +327,26 @@ body:has(#turn-panel:not([hidden])){padding-bottom:220px}
 #felt .seat.seat-vacant{border-style:dashed;background:#123d3473;box-shadow:none;color:#daeade;font-size:.86rem}
 .seat-number{position:absolute;left:5px;top:3px;font-size:.7rem;color:#f5d48f;font-variant-numeric:tabular-nums}
 @media(max-width:650px){#game .room-tools{max-width:54%}#game #seating-open{flex:1 1 100%}}
+.gao-mode #table-scroll,
+.gao-mode .player-controls,
+.gao-mode .effect-bar,
+.gao-mode #seating-open,
+.gao-mode #room-settings { display: none; }
+#gao-table { margin-top: .8rem; }
+#gao-players {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  padding: 0;
+  gap: .65rem;
+  list-style: none;
+}
+.gao-player {
+  min-width: 0;
+  padding: .75rem;
+  border-radius: 1rem;
+  background: #fffdf6;
+  border: 2px solid #dbc7a3;
+}
+.gao-player.gao-current { border-color: #11765a; background: #e9f9f0; }
+.gao-player p { margin: .35rem 0; }
+#gao-config, #gao-raise { margin: 1rem 0; }

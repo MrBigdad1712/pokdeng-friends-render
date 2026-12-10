@@ -2,6 +2,7 @@ import QRCode from 'qrcode';
 import bcrypt from 'bcryptjs';
 import { WebSocketServer } from 'ws';
 import { makeDeck, hand, compare, rulesFrom, points, drawAllowed, mustDraw } from './game.js';
+import { isGao, gaoHand, gaoMove, gaoOptions } from './gao.js';
 import { createServer } from 'node:http';
 import { createHmac, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -175,7 +176,11 @@ function addPlayer(room, user) {
 }
 function view(room, id) {
   normalize(room);
+  const gao = isGao(room);
   return {
+    game:room.game || 'pok',
+    gao:gao ? { ...room.gao, pot:room.players.reduce((sum,player)=>sum+player.bet,0),
+      options:gaoOptions(room,id,room.players.find(player=>player.id===id)?.coins) } : null,
     code: room.code, round: room.round, roundId:room.roundId, version:room.version, stage:room.stage, deadline:room.deadline,
     now:Date.now(), turn:room.turn, rules:room.rules, phase: room.phase, limit: room.limit, requests: room.requests,
     remaining: room.deck?.length || 0, me:id, host:room.host, dealer:room.dealer, paused:Boolean(room.paused), practiceAI:Boolean(room.ai),
@@ -186,10 +191,11 @@ function view(room, id) {
       const mine=ownerOf(player)===id;
       const announcedPok = player.id!==room.dealer && player.viewed === 2 && player.cards.length === 2
         && hand(player.cards,room.rules.special).pok;
-      const visible = mine || room.phase === 'result' || announcedPok;
+      const visible = mine || (room.phase === 'result' && (!gao || !player.folded)) || (!gao && announcedPok);
       return { id:player.id, owner:ownerOf(player), leg:player.leg || 1, position:player.position, name:player.name, avatar:player.avatar, coins:player.coins, bet:player.bet,
         ready:Boolean(player.ready), online:player.ai || online(ownerOf(player)), active:player.cards.length > 0, cards:visible ? player.cards : player.cards.map(() => null),
-        hand:visible && player.cards.length ? hand(player.cards,room.rules.special) : null,
+        folded:gao && Boolean(player.folded),
+        hand:visible && player.cards.length ? (gao ? (player.cards.length === 3 ? gaoHand(player.cards) : null) : hand(player.cards,room.rules.special)) : null,
         viewing:mine && needsCardView(room,player),
         viewed:mine ? player.viewed || 0 : undefined,
         options:mine ? optionsFor(room,player.id) : undefined,
@@ -297,6 +303,13 @@ function finishChoice(room,state,player,choice) {
   advance(room,state);
 }
 function tick(room,state) {
+  if (isGao(room)) {
+    if (room.phase !== 'playing' || !room.deadline || room.deadline > Date.now()) return false;
+    gaoMove(room,{id:room.turn},'gao-fold',{},state,fail);
+    room.version++;
+    room.touched = Date.now();
+    return true;
+  }
   if (room.paused || !room.deadline || room.deadline>Date.now()) return false;
   if (room.stage==='CARD_VIEWING' || room.stage==='DRAW_VIEWING') {
     finishViewing(room,state);
@@ -673,6 +686,10 @@ const server = createServer(async (req, res) => {
         do { code = randomInt(100000, 1000000).toString(); } while (state.rooms[code]);
         const room = { code, instanceId:randomBytes(12).toString('hex'), round: 0, phase: 'waiting', host: user.id, dealer: user.id, limit: 10, requests: [], players: [], touched: Date.now() };
         room.rules=rulesFrom(data?.rules);
+        if (['gao2','gao3'].includes(data?.game) && !data.ai) {
+          room.game = data.game;
+          room.rules = rulesFrom({...room.rules,mode:'normal',seats:17,active:17,seconds:30});
+        }
         room.lock=typeof data?.password==='string' && data.password.length ? sign('room:'+code+':'+data.password.slice(0,64)) : null;
         normalize(room);
         addPlayer(room, user);
@@ -688,7 +705,7 @@ const server = createServer(async (req, res) => {
       });
       return send(res, result, 201);
     }
-    const route = path.match(/^\/api\/rooms\/(\d{6})(?:\/(join|draw|stand|viewed|preselect|seat|legs|start|reset|limit|bet|request|dealer|prepare|settings|ready|chat|pause|host|kick|effect|qr))?$/);
+    const route = path.match(/^\/api\/rooms\/(\d{6})(?:\/(join|draw|stand|viewed|preselect|seat|legs|start|reset|limit|bet|request|dealer|prepare|settings|ready|chat|pause|host|kick|effect|qr|gao-call|gao-fold|gao-raise))?$/);
     if (!route) fail('ไม่พบหน้านี้', 404);
     const [, code, action] = route;
     function access(state) {
@@ -740,6 +757,17 @@ const server = createServer(async (req, res) => {
         if (!member && room.lock && sign('room:'+code+':'+String(data.password||'').slice(0,64))!==room.lock) fail('ใส่รหัสผ่านห้องให้ถูกต้อง',403);
         addPlayer(room,user);
         if (!member) room.version++;
+      } else if (isGao(room)) {
+        if (!['start','gao-call','gao-fold','gao-raise'].includes(action)) fail('คำสั่งนี้ใช้กับห้องเก้าเกไม่ได้',409);
+        if (typeof data.actionId !== 'string' || !/^[a-zA-Z0-9-]{12,64}$/.test(data.actionId)) fail('รหัสคำสั่งไม่ถูกต้อง');
+        if (!Object.hasOwn(room.actions,data.actionId)) {
+          if (data.roundId !== room.roundId || data.version !== room.version) fail('สถานะโต๊ะเปลี่ยนแล้ว ลองอีกครั้ง',409);
+          gaoMove(room,user,action,data,state,fail);
+          room.actions[data.actionId] = {user:user.id,type:action,at:Date.now()};
+          const ids = Object.keys(room.actions);
+          if (ids.length > 256) delete room.actions[ids[0]];
+          room.version++;
+        } else if (room.actions[data.actionId].user !== user.id) fail('รหัสคำสั่งถูกใช้แล้ว',409);
       } else {
         move(room,user,action,data,state);
       }

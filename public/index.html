@@ -28,6 +28,8 @@
 <button class="text" id="profile-button" type="button">โปรไฟล์และประวัติ</button> <button id="logout" class="text" type="button">ออกจากระบบ</button>
 </div>
 <form id="entry" hidden>
+<label for="room-game">เกม</label>
+<select id="room-game"><option value="pok">ป๊อกเด้ง</option><option value="gao2">เก้าเก 2 ใบ</option><option value="gao3">เก้าเก 3 ใบ</option></select>
 <label for="room-name">ชื่อห้องใหม่</label><input id="room-name" maxlength="48" placeholder="โต๊ะวงป๊อก"><label for="room-password">รหัสผ่านห้อง (ถ้ามี)</label><input id="room-password" type="password" maxlength="64" autocomplete="off"><button value="create">สร้างห้องใหม่</button>
 <button type="button" class="secondary" id="practice">ฝึกเล่นกับเจ้ามือ AI</button><div class="divider">หรือเข้าห้องเพื่อน</div>
 <label for="code">รหัสห้อง</label>
@@ -39,6 +41,29 @@
 <div class="room-identity"><button class="text" id="back" type="button">‹ หน้าหลัก</button><h1 id="room-name-title"></h1><p>ห้อง <strong id="room-code"></strong></p></div>
 <div class="room-tools"><button class="secondary" id="seating-open" type="button">ที่นั่ง / ขา</button><button class="secondary" id="share" type="button">แชร์ลิงก์</button><button class="secondary" id="qr" type="button">QR</button><button class="secondary" id="room-settings" type="button">กติกา</button></div>
 </div>
+<section id="gao-table" class="panel" aria-label="โต๊ะเก้าเก" hidden>
+  <h2 id="gao-title"></h2>
+  <p id="gao-status" aria-live="polite"></p>
+  <p id="gao-clock"></p>
+  <ul id="gao-players"></ul>
+  <form id="gao-config">
+    <label for="gao-ante">ค่าต๋งต่อคน</label>
+    <input id="gao-ante" type="number" min="1" max="1000" value="5" required>
+    <label for="gao-cap">ลิมิตยอดเกเพิ่มรวมต่อช่วง</label>
+    <input id="gao-cap" type="number" min="1" max="10000" value="50" required>
+    <label for="gao-raises">จำนวนครั้งที่เกได้ต่อช่วง</label>
+    <input id="gao-raises" type="number" min="1" max="10" value="3" required>
+    <button>เริ่มตาใหม่</button>
+  </form>
+  <div id="gao-actions" hidden>
+    <div id="gao-choices" class="actions"></div>
+    <form id="gao-raise">
+      <label for="gao-amount" id="gao-raise-label">ยอดเกเพิ่ม</label>
+      <div class="join"><input id="gao-amount" type="number" inputmode="numeric" required><button>เกทับ</button></div>
+    </form>
+  </div>
+  <button id="gao-loans-open" class="text" type="button">กู้ / คืนเหรียญ</button>
+</section>
 <div id="table-scroll" class="table-scroll" tabindex="0" aria-label="โต๊ะไพ่ เลื่อนดูที่นั่งได้">
 <div class="felt" id="felt">
 <div class="seats" id="seats-top"></div>
