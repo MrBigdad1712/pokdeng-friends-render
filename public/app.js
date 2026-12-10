@@ -142,6 +142,12 @@ async function api(path, data) {
   if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
   return result;
 }
+const portraitTiles={
+  S:[0,1,2,3,4,5,6,7,8,9,10,12,13],
+  H:[1,2,3,4,5,6,7,8,9,10,11,13,15],
+  D:[0,1,2,3,4,5,6,7,8,9,10,11,12],
+  C:[0,1,2,3,4,5,6,7,8,9,10,11,12],
+};
 function cards(items) {
   const row = make('div', '', 'cards');
   for (const item of items) {
@@ -157,6 +163,8 @@ function cards(items) {
       card.classList.add('portrait-card');
       const portrait=make('div','','card-portrait');
       portrait.setAttribute('aria-hidden','true');
+      const tile=portraitTiles[item.suit][item.rank-1];
+      portrait.style.backgroundPosition=(tile%4)/3*100+'% '+Math.floor(tile/4)/3*100+'%';
       card.append(portrait,make('div',rank+suit,'card-index'));
     }
     row.append(card);

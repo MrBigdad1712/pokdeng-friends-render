@@ -70,7 +70,7 @@ function syncWallets(room, state) {
 const assets = new Map([
   ['/', 'index.html', 'text/html'], ['/style.css', 'style.css', 'text/css'], ['/app.js', 'app.js', 'text/javascript'],
   ['/table-banner.webp', 'table-banner.webp', 'image/webp'],
-  ['/card-portraits.webp', 'card-portraits.webp', 'image/webp'],
+  ...['spades','hearts','diamonds','clubs'].map(suit=>['/deck-'+suit+'.webp','deck-'+suit+'.webp','image/webp']),
 ].map(([path, file, type]) => [path, [readFileSync(new URL('./public/' + file, import.meta.url)), type]]));
 const effects = new Map();
 const effectKinds = new Set(['boom','bonk','egg','hearts','party','flower']);

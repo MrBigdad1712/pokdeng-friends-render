@@ -146,10 +146,11 @@ dialog::backdrop,#private-hand::backdrop{background:#173a3566;backdrop-filter:bl
 }
 
 .portrait-card{padding:0}
-.card-portrait{position:absolute;inset:0;background:url('/card-portraits.webp') 0 0 / 200% 200% no-repeat}
-.portrait-card[data-suit=H] .card-portrait{background-position:100% 0}
-.portrait-card[data-suit=D] .card-portrait{background-position:0 100%}
-.portrait-card[data-suit=C] .card-portrait{background-position:100% 100%}
+.card-portrait{position:absolute;inset:0 -20%;background-position:0 0;background-size:400% 400%;background-repeat:no-repeat}
+.portrait-card[data-suit=S] .card-portrait{background-image:url('/deck-spades.webp')}
+.portrait-card[data-suit=H] .card-portrait{background-image:url('/deck-hearts.webp')}
+.portrait-card[data-suit=D] .card-portrait{background-image:url('/deck-diamonds.webp')}
+.portrait-card[data-suit=C] .card-portrait{background-image:url('/deck-clubs.webp')}
 .card-index{position:absolute;top:1px;left:1px;padding:1px 2px;border-radius:3px;background:#fff9ec;color:#143a30;line-height:1;font-variant-numeric:tabular-nums}
 .portrait-card.red .card-index{color:#9b2528}
 #private-hand .portrait-card .card-index{top:5%;left:6%;padding:5% 6%;border-radius:6px;font-size:.65em;box-shadow:0 2px 5px #34261244}
