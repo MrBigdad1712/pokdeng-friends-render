@@ -270,3 +270,16 @@ body:has(#turn-panel:not([hidden])){padding-bottom:220px}
   #felt .seats{margin-inline:3px}
   #felt .seat{border-radius:11px}
 }
+
+#dealer-reveal{display:grid;justify-items:center;gap:4px;width:min(340px,100%);margin:8px auto 0;padding:8px 10px 10px;border:1px solid #f6d7919e;border-radius:17px;background:radial-gradient(ellipse at 50% 54%,#376d52,#153e33 78%);box-shadow:0 5px 20px #11352b8c}
+#dealer-reveal-name{font-size:clamp(.98rem,3vw,1.16rem);color:#fff5d6;overflow-wrap:anywhere}
+#dealer-reveal-hand{font-weight:800;color:#ffdc8e}
+#dealer-reveal-cards .cards{flex-wrap:nowrap;gap:clamp(5px,2vw,12px);margin:2px 0;perspective:650px}
+#dealer-reveal-cards .card{width:clamp(51px,17vw,80px);height:auto;aspect-ratio:5/7;border:1px solid #ffdf98;border-radius:8px;font-size:clamp(.85rem,3vw,1.12rem);box-shadow:0 5px 14px #102d26ba}
+#dealer-reveal-cards .card-index{padding:2px 3px}
+#felt[data-stage=ROUND_END]:not([data-motion=off]) #dealer-reveal-cards .card{animation:dealer-card-flip .5s cubic-bezier(.19,.64,.35,1) .12s both}
+#felt[data-stage=ROUND_END]:not([data-motion=off]) #dealer-reveal-cards .card:nth-child(2){animation-delay:.36s}
+#felt[data-stage=ROUND_END]:not([data-motion=off]) #dealer-reveal-cards .card:nth-child(3){animation-delay:.60s}
+#felt[data-motion=fast] #dealer-reveal-cards .card{animation-duration:.34s}
+@keyframes dealer-card-flip{from{opacity:0;transform:translateY(-14px) rotateY(90deg) scale(.87)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){#felt[data-stage=ROUND_END] #dealer-reveal-cards .card{animation:none}}

@@ -28,6 +28,8 @@ const effectOptions={
 const effectDialog=get('effect-dialog');
 const summaryDialog=get('round-summary');
 let summaryKey='';
+let revealKey='';
+let revealTimer;
 const coinNumber=new Intl.NumberFormat('th-TH');
 const seenEffects=new Map();
 let sendingEffect=false;
@@ -290,6 +292,34 @@ function openSummary(state) {
   if(!summaryDialog.open) summaryDialog.showModal();
 }
 get('summary-close').onclick=()=>summaryDialog.close();
+function showDealerReveal(state,dealer) {
+  const reveal=get('dealer-reveal');
+  if(state.phase!=='result' || !dealer?.cards.length){
+    clearTimeout(revealTimer);
+    revealKey='';
+    reveal.hidden=true;
+    return false;
+  }
+  const key=state.code+':'+state.roundId;
+  if(revealKey!==key) {
+    clearTimeout(revealTimer);
+    revealKey=key;
+    get('dealer-reveal-name').textContent='ไพ่เจ้ามือ · '+dealer.name;
+    get('dealer-reveal-hand').textContent=handLabel(dealer.hand);
+    get('dealer-reveal-cards').replaceChildren(cards(dealer.cards));
+    reveal.hidden=false;
+    if(summaryKey!==key){
+      const bounds=reveal.getBoundingClientRect();
+      if(bounds.top<0 || bounds.bottom>innerHeight) reveal.scrollIntoView({block:'nearest',inline:'nearest'});
+      const duration=state.rules.animation==='off' ? 1100 : state.rules.animation==='fast' ? 1550 : 2300;
+      revealTimer=setTimeout(()=>{
+        if(room?.phase==='result' && room.code+':'+room.roundId===key) openSummary(room);
+        for(const button of get('actions').querySelectorAll('[data-after-reveal]')) button.disabled=false;
+      },duration);
+    }
+  }
+  return summaryKey!==key;
+}
 function submitMove(name, data = {}) {
   return run(async () => {
     const { code, roundId, version } = room;
@@ -539,12 +569,15 @@ function show(next) {
   const actions = get('actions');
   actions.replaceChildren();
   renderTurn(me);
+  const revealing=showDealerReveal(room,dealer);
   if(room.phase==='result') {
     const summary=make('button','ดูสรุปรอบ','secondary');
     summary.type='button';
     summary.onclick=()=>openSummary(room);
+    summary.dataset.afterReveal='';
+    summary.disabled=revealing;
     actions.append(summary);
-    if(summaryKey!==room.code+':'+room.roundId) openSummary(room);
+    if(!revealing && summaryKey!==room.code+':'+room.roundId) openSummary(room);
   }
   if (playing) {
     if (me.active && !me.viewing && !room.options.draw && !room.options.stand && !room.paused) {
@@ -558,7 +591,11 @@ function show(next) {
     if (host || isDealer) actions.append(action('ยกเลิกรอบนี้','reset',true));
   } else if (isDealer || host) {
     if (waiting) actions.append(action('แจกไพ่','start',false,!total||room.paused));
-    else if(isDealer || room.practiceAI) actions.append(action('เปิดรับเหรียญรอบใหม่','prepare'));
+    else if(isDealer || room.practiceAI) {
+      const prepare=action('เปิดรับเหรียญรอบใหม่','prepare',false,revealing);
+      prepare.dataset.afterReveal='';
+      actions.append(prepare);
+    }
   }
   if(waiting && !isDealer) actions.append(action(me.ready?'ยกเลิกพร้อม':'พร้อมเล่น','ready',true));
   if(!isDealer && !playing && !room.practiceAI) actions.append(action(room.requests.includes(room.me)?'ยกเลิกคำขอเป็นเจ้า':'ขอเป็นเจ้ามือ','request',true));
@@ -609,6 +646,9 @@ get('entry').addEventListener('submit', event => {
   });
 });
 function lobby() {
+  clearTimeout(revealTimer);
+  revealKey='';
+  get('dealer-reveal').hidden=true;
   summaryDialog.close();
   pendingBet=null;
   get('turn-panel').hidden=true;
