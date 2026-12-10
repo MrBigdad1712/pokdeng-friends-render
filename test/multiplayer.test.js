@@ -60,6 +60,13 @@ test('both Gao Gae rooms manage private deals, calls, folds and street caps', { 
       await move(a,'start',{ante:5,raiseLimit:15,raiseCount:1});
       assert.equal(state.players.find(player=>player.id===state.me).cards.filter(Boolean).length,game === 'gao2' ? 2 : 3);
       assert.ok(state.players.find(player=>player.id!==state.me).cards.every(card=>card===null));
+      assert.equal(state.deadline,0);
+      await move(b,'gao-call',{},409);
+      const firstCount = game === 'gao2' ? 2 : 3;
+      await move(a,'viewed',{count:firstCount});
+      assert.equal(state.deadline,0);
+      await move(b,'viewed',{count:firstCount});
+      assert.ok(state.deadline > Date.now());
       await move(a,'gao-fold',{},409);
       await move(b,'gao-raise',{amount:16},409);
       await move(b,'gao-raise',{amount:10});
@@ -71,8 +78,13 @@ test('both Gao Gae rooms manage private deals, calls, folds and street caps', { 
         assert.equal(state.players[0].cards.length,3);
         await server.restart();
         state = (await request(route,b)).data;
+        assert.equal(state.players.find(player=>player.id===state.me).viewed,2);
+        assert.equal(state.deadline,0);
+        await move(b,'viewed',{count:3});
         assert.equal(state.gao.options.max,15);
         await move(b,'gao-raise',{amount:15});
+        assert.equal(state.deadline,0);
+        await move(a,'viewed',{count:3});
         await move(a,'gao-fold');
         assert.equal(state.players[0].folded,true);
         assert.equal(state.players[0].change,-15);

@@ -2,7 +2,7 @@ import QRCode from 'qrcode';
 import bcrypt from 'bcryptjs';
 import { WebSocketServer } from 'ws';
 import { makeDeck, hand, compare, rulesFrom, points, drawAllowed, mustDraw } from './game.js';
-import { isGao, gaoHand, gaoMove, gaoOptions } from './gao.js';
+import { isGao, gaoHand, gaoMove, gaoOptions, gaoViewing } from './gao.js';
 import { createServer } from 'node:http';
 import { createHmac, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -196,7 +196,7 @@ function view(room, id) {
         ready:Boolean(player.ready), online:player.ai || online(ownerOf(player)), active:player.cards.length > 0, cards:visible ? player.cards : player.cards.map(() => null),
         folded:gao && Boolean(player.folded),
         hand:visible && player.cards.length ? (gao ? (player.cards.length === 3 ? gaoHand(player.cards) : null) : hand(player.cards,room.rules.special)) : null,
-        viewing:mine && needsCardView(room,player),
+        viewing:mine && (gao ? gaoViewing(room,player) : needsCardView(room,player)),
         viewed:mine ? player.viewed || 0 : undefined,
         options:mine ? optionsFor(room,player.id) : undefined,
         preselect:mine ? preselectionFor(room,player.id) : undefined,
@@ -758,10 +758,10 @@ const server = createServer(async (req, res) => {
         addPlayer(room,user);
         if (!member) room.version++;
       } else if (isGao(room)) {
-        if (!['start','gao-call','gao-fold','gao-raise'].includes(action)) fail('คำสั่งนี้ใช้กับห้องเก้าเกไม่ได้',409);
+        if (!['start','viewed','gao-call','gao-fold','gao-raise'].includes(action)) fail('คำสั่งนี้ใช้กับห้องเก้าเกไม่ได้',409);
         if (typeof data.actionId !== 'string' || !/^[a-zA-Z0-9-]{12,64}$/.test(data.actionId)) fail('รหัสคำสั่งไม่ถูกต้อง');
         if (!Object.hasOwn(room.actions,data.actionId)) {
-          if (data.roundId !== room.roundId || data.version !== room.version) fail('สถานะโต๊ะเปลี่ยนแล้ว ลองอีกครั้ง',409);
+          if (data.roundId !== room.roundId || (action !== 'viewed' && data.version !== room.version)) fail('สถานะโต๊ะเปลี่ยนแล้ว ลองอีกครั้ง',409);
           gaoMove(room,user,action,data,state,fail);
           room.actions[data.actionId] = {user:user.id,type:action,at:Date.now()};
           const ids = Object.keys(room.actions);

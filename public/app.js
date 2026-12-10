@@ -241,7 +241,9 @@ function openHand(me,interactive) {
   if(privateHand.open && privateHandKey===key) return;
   privateHandKey=key;
   privateHand.dataset.motion=room.rules.animation;
-  get('private-title').textContent=(interactive && me.cards.length===3?'ลุ้นไพ่ที่จั่ว':'ไพ่ของคุณ')+(ownLegs().length>1?' · '+legLabel(me):'');
+  const viewed = room.gao ? me.viewed : me.cards.length===3 ? 2 : 0;
+  get('private-title').textContent=(interactive && viewed===2
+    ? (room.gao?'ลุ้นไพ่ใบที่ 3':'ลุ้นไพ่ที่จั่ว') : 'ไพ่ของคุณ')+(ownLegs().length>1?' · '+legLabel(me):'');
   const row=cards(me.cards);
   get('private-cards').replaceChildren(row);
   const confirm=get('private-confirm');
@@ -254,7 +256,7 @@ function openHand(me,interactive) {
     result.textContent=covered.size?'ลากแง้มได้ทุกทิศ หรือแตะเพื่อเปิด':handLabel(me.hand);
   };
   [...row.children].forEach((card,index)=>{
-    if(!interactive || (me.cards.length===3 && index<2)) return;
+    if(!interactive || index<viewed) return;
     card.setAttribute('aria-hidden','false');
     for(const child of card.children) child.setAttribute('aria-hidden','true');
     const flap=make('button','','card-flap');
@@ -319,6 +321,7 @@ function openHand(me,interactive) {
 }
 function handLabel(hand) {
   if (!hand) return '';
+  if (!hand.type) return hand.label;
   return (hand.type==='normal' ? hand.points+' แต้ม' : hand.label+' · '+hand.points+' แต้ม')
     + (hand.multiplier > 1 ? ' · ' + hand.multiplier + ' เด้ง' : '');
 }
@@ -397,7 +400,7 @@ function seat(player, state) {
   const dealer=player.id===state.dealer;
   if (mine) node.classList.add('is-me');
   if (dealer) node.classList.add('is-dealer');
-  const role=[dealer?'เจ้ามือ':'',mine?'คุณ':''].filter(Boolean).join(' · ');
+  const role=[dealer?(state.gao?'ผู้แจก':'เจ้ามือ'):'',mine?'คุณ':''].filter(Boolean).join(' · ');
   const portrait=make('span',player.avatar||'♠','seat-avatar');
   if (!mine) {
     const presence=make('span','','presence');
@@ -428,7 +431,8 @@ function seat(player, state) {
     const delta=(value>0?'+':value<0?'−':'')+coinNumber.format(Math.abs(value));
     node.append(make('small',outcomes[player.outcome]+' '+delta,player.outcome));
   }
-  const detail = (!player.viewing ? handLabel(player.hand) : '') || (state.phase === 'playing' && !player.bet && player.id !== state.dealer
+  const detail = state.gao ? [player.folded?'หมอบ':'',player.bet?'ลง '+player.bet:'',!player.viewing?handLabel(player.hand):''].filter(Boolean).join(' · ')
+    : (!player.viewing ? handLabel(player.hand) : '') || (state.phase === 'playing' && !player.bet && player.id !== state.dealer
     ? 'พักรอบนี้' : player.bet ? 'ลง ' + player.bet : '');
   if (detail) node.append(make('small', detail));
   if (state.requests.includes(player.id)) node.append(make('small', 'ขอเป็นเจ้ามือ'));
@@ -677,35 +681,38 @@ function renderTableSeats() {
   get('seats-bottom').replaceChildren(...bottom);
 }
 const gaoNames = {gao2:'เก้าเก 2 ใบ',gao3:'เก้าเก 3 ใบ'};
+get('table-scroll').after(get('gao-table'));
 
-function renderGao() {
+function renderGao(previous) {
   const { gao, phase, players, me, turn } = room;
+  const own = players.find(player => player.id === me);
   const current = players.find(player => player.id === turn);
   const winner = players.find(player => player.id === gao.winner);
-  get('gao-title').textContent = gaoNames[room.game];
   const street = room.stage === 'GAO_TWO' ? 'ช่วงไพ่ 2 ใบ' : 'ช่วงไพ่ 3 ใบ';
   const status = phase === 'playing' ? `${street} · ตา${turn === me ? 'ของคุณ' : current?.name || ''}`
     : winner ? `${winner.name} ชนะตานี้` : 'รอเจ้าของห้องเริ่มตา';
-  get('gao-status').textContent = `${status} · กองกลาง ${gao.pot} เหรียญ`
-    + (phase === 'playing' ? ` · เกได้อีก ${gao.raiseCount-gao.raises} ครั้ง รวม ${gao.raiseLimit-gao.raised} เหรียญ` : '');
-  get('gao-players').replaceChildren(...players.map(player => {
-    const seat = make('li','','gao-player');
-    if (player.id === turn) seat.classList.add('gao-current');
-    const name = player.name + (player.id === me ? ' (คุณ)' : '');
-    seat.append(make('strong',name),make('p',`มี ${player.coins} · ลง ${player.bet} เหรียญ`
-      + (player.folded ? ' · หมอบ' : '') + (player.change === null ? '' : ` · ${player.change > 0 ? '+' : ''}${player.change}`)));
-    if (player.cards.length) seat.append(cards(player.cards));
-    if (player.hand) seat.append(make('small',player.hand.label));
-    return seat;
-  }));
+  get('status').textContent = status;
+  get('table-info').replaceChildren(
+    make('strong',`กองกลาง ${gao.pot} เหรียญ`,'gao-pot'),
+    ...(phase === 'playing' ? [make('small',`เกได้อีก ${gao.raiseCount-gao.raises} ครั้ง · เหลือยอดเกเพิ่ม ${gao.raiseLimit-gao.raised}`)] : []));
+  get('chip-drop').hidden = true;
+  get('dealer-reveal').hidden = true;
+  renderTableSeats();
+  renderEffects(room.effects,room);
+  const viewButton = button(own.viewing?'แง้มไพ่ของคุณ':'ดูไพ่ของคุณ',()=>openHand(own,own.viewing));
+  get('gao-hand-actions').replaceChildren(...(own.cards.length ? [viewButton] : []));
+  if (own.viewing && (!previous || previous.roundId !== room.roundId
+      || previous.players.find(player => player.id === me)?.cards.length !== own.cards.length)) openHand(own,true);
+  else if (privateHand.open && privateHandKey.endsWith(':true') && !own.viewing) privateHand.close();
   get('gao-config').hidden = phase === 'playing' || room.host !== me;
   const options = gao.options;
   get('gao-actions').hidden = !options;
   if (!options) return;
   get('gao-choices').replaceChildren(
     action(options.call ? `ตาม ${options.call} เหรียญ` : 'ผ่าน', 'gao-call', false, !options.canCall),
+    ...(options.max >= options.min ? [action(`เก +${options.min}`,'gao-raise',false,false,{amount:options.min})] : []),
     action('หมอบ','gao-fold',true));
-  get('gao-raise').hidden = options.max < options.min;
+  get('gao-custom-raise').hidden = options.max <= options.min;
   const amount = get('gao-amount');
   amount.min = options.min;
   amount.max = options.max;
@@ -750,7 +757,8 @@ function show(next) {
       }
     }
     if (previous?.turn !== next.turn || previous?.stage !== next.stage) get('gao-raise').reset();
-    renderGao();
+    get('room-name-title').textContent = gaoNames[next.game] + ' · ' + next.rules.name;
+    renderGao(previous);
     return;
   }
   const me = room.players.find(player => player.id === room.me);
@@ -972,7 +980,7 @@ setInterval(()=>{
   if(!room) return;
   const remaining = Math.max(0, room.deadline-Date.now()-serverOffset);
   if (room.gao) {
-    get('gao-clock').textContent = room.deadline ? 'เหลือ '+Math.ceil(remaining/1000)+' วินาที' : '';
+    get('timer').textContent = room.deadline ? 'เหลือ '+Math.ceil(remaining/1000)+' วินาที' : '';
     return;
   }
   get('timer').textContent=room.deadline?'เหลือ '+Math.ceil(remaining/1000)+' วินาที':'';

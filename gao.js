@@ -3,6 +3,8 @@ import { makeDeck, points } from './game.js';
 
 export const isGao = room => ['gao2','gao3'].includes(room.game);
 const live = room => room.players.filter(player => player.cards.length && !player.folded);
+export const gaoViewing = (room, player) => Boolean(room.gao?.peel && room.phase === 'playing'
+  && !player.folded && player.cards.length > (player.viewed || 0));
 const suit = card => 'CDHS'.indexOf(card.suit);
 
 export function gaoHand(cards) {
@@ -32,7 +34,7 @@ function compareHands(a,b) {
 
 export function gaoOptions(room, id, coins) {
   const player = room.players.find(item => item.id === id);
-  if (room.phase !== 'playing' || room.turn !== id || !player) return null;
+  if (room.phase !== 'playing' || room.turn !== id || !player || gaoViewing(room,player)) return null;
   const call = room.gao.price - player.streetBet;
   const max = Math.min(room.gao.raiseLimit - room.gao.raised, coins - player.bet - call);
   return { call, canCall:coins >= player.bet + call, min:room.gao.minRaise,
@@ -44,7 +46,7 @@ function nextTurn(room, after, pending) {
   const index = ordered.findIndex(player => player.id === after);
   const next = [...ordered.slice(index+1),...ordered.slice(0,index+1)].find(player => pending.includes(player.id));
   room.turn = next.id;
-  room.deadline = Date.now() + room.rules.seconds*1000;
+  room.deadline = gaoViewing(room,next) ? 0 : Date.now() + room.rules.seconds*1000;
 }
 
 function openStreet(room, street) {
@@ -96,17 +98,24 @@ export function gaoMove(room, user, action, data, state, fail) {
     room.dealer = room.gao?.winner || participants[0].id;
     room.deck = makeDeck();
     room.round++;
-    Object.assign(room,{roundId:randomUUID(),phase:'playing',gao:{ante,raiseLimit,raiseCount}});
-    for (const player of room.players) Object.assign(player,{cards:[],bet:0,folded:false,change:0,outcome:null});
+    Object.assign(room,{roundId:randomUUID(),phase:'playing',gao:{ante,raiseLimit,raiseCount,peel:true}});
+    for (const player of room.players) Object.assign(player,{cards:[],viewed:0,bet:0,folded:false,change:0,outcome:null});
     const cards = room.game === 'gao2' ? 2 : 3;
     for (let index=0; index<cards; index++) for (const player of participants) player.cards.push(room.deck.pop());
     for (const player of participants) player.bet = ante;
     openStreet(room,1);
     return;
   }
-  if (room.turn !== user.id || room.phase !== 'playing') fail('ยังไม่ถึงตาคุณ',409);
   const player = room.players.find(item => item.id === user.id);
+  if (action === 'viewed') {
+    if (!gaoViewing(room,player) || data.count !== player.cards.length) fail('ชุดไพ่เปลี่ยนแล้ว',409);
+    player.viewed = data.count;
+    if (room.turn === user.id) room.deadline = Date.now() + room.rules.seconds*1000;
+    return;
+  }
+  if (room.turn !== user.id || room.phase !== 'playing') fail('ยังไม่ถึงตาคุณ',409);
   const options = gaoOptions(room,user.id,state.accounts[user.id].coins);
+  if (!options) fail('เปิดไพ่ของคุณก่อน',409);
   room.gao.pending = room.gao.pending.filter(id => id !== user.id);
   if (action === 'gao-fold') player.folded = true;
   else if (action === 'gao-call' && options.canCall) player.bet += options.call;
