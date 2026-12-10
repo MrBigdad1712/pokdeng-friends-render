@@ -197,5 +197,51 @@ test('online room, private cards, timed turns, 17 active seats, idempotency and 
     assert.equal(history[0].coins,balance);
     assert.equal(new Set(history.map(row=>row.roundId)).size,history.length);
     assert.equal((await fetch(server.base+path+'/qr',{headers:{Cookie:login.cookie}})).headers.get('content-type'),'image/png');
+
+    let table=(await req('/api/rooms',login.cookie,{rules:{seats:6,active:6,seconds:10}},201)).data;
+    const tablePath='/api/rooms/'+table.code;
+    const move=async(cookie,action,payload={},expected=200)=>{
+      const response=await req(tablePath+'/'+action,cookie,{
+        roundId:table.roundId,version:table.version,actionId:randomUUID(),...payload,
+      },expected);
+      if(expected===200) table=response.data;
+    };
+    const guestCookie=users[2];
+    await move(guestCookie,'join');
+    const guestId=table.me;
+    await move(guestCookie,'legs',{count:4},400);
+    await move(guestCookie,'legs',{count:3});
+    const legs=table.players.filter(player=>player.owner===guestId);
+    assert.equal(legs.length,3);
+    assert.equal(new Set(legs.map(player=>player.position)).size,3);
+    await move(guestCookie,'seat',{seatId:legs[2].id,position:6});
+    assert.equal(table.players.find(player=>player.id===legs[2].id).position,6);
+    await move(guestCookie,'seat',{seatId:legs[2].id,position:1},409);
+    await move(login.cookie,'seat',{seatId:legs[2].id,position:5},403);
+    await move(login.cookie,'limit',{amount:80});
+    await move(guestCookie,'bet',{seatId:legs[0].id,amount:60});
+    await move(guestCookie,'bet',{seatId:legs[1].id,amount:60},400);
+    for(const leg of legs) await move(guestCookie,'bet',{seatId:leg.id,amount:5});
+    await move(login.cookie,'start');
+    const hiddenHands=table.players.filter(player=>player.owner===guestId);
+    assert(hiddenHands.every(player=>player.cards.length===2 && player.cards.every(card=>card===null)));
+    await move(guestCookie,'legs',{count:1});
+    assert.equal(table.desiredLegs,1);
+    assert.equal(table.players.filter(player=>player.owner===guestId && player.active).length,3);
+    await move(guestCookie,'seat',{seatId:legs[2].id,position:5});
+    await move(login.cookie,'viewed',{count:2});
+    for(const leg of legs) await move(guestCookie,'viewed',{seatId:leg.id,count:2});
+    while(table.phase==='playing'){
+      const current=table.players.find(player=>player.id===table.turn);
+      assert(current,'a viewed hand should be able to finish its turn');
+      await move(current.owner===guestId?guestCookie:login.cookie,'stand',{seatId:current.id});
+    }
+    const legDelta=table.players.filter(player=>player.owner===guestId).reduce((sum,player)=>sum+player.change,0);
+    const guestHistory=(await req('/api/history',guestCookie)).data.history[0];
+    assert.equal(guestHistory.hands.length,3);
+    assert.equal(guestHistory.change,legDelta);
+    assert.equal(guestHistory.coins,500+legDelta);
+    await move(login.cookie,'prepare');
+    assert.deepEqual(table.players.filter(player=>player.owner===guestId).map(player=>player.id),[guestId]);
   }finally{ws?.terminate();friend?.terminate();await server.close();}
 });

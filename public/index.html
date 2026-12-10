@@ -36,7 +36,7 @@
 <section id="game" hidden>
 <div class="room-head">
 <div class="room-identity"><button class="text" id="back" type="button">‹ หน้าหลัก</button><h1 id="room-name-title"></h1><p>ห้อง <strong id="room-code"></strong></p></div>
-<div class="room-tools"><button class="secondary" id="share" type="button">แชร์ลิงก์</button><button class="secondary" id="qr" type="button">QR</button><button class="secondary" id="room-settings" type="button">กติกา</button></div>
+<div class="room-tools"><button class="secondary" id="seating-open" type="button">ที่นั่ง / ขา</button><button class="secondary" id="share" type="button">แชร์ลิงก์</button><button class="secondary" id="qr" type="button">QR</button><button class="secondary" id="room-settings" type="button">กติกา</button></div>
 </div>
 <div id="table-scroll" class="table-scroll" tabindex="0" aria-label="โต๊ะไพ่ เลื่อนดูที่นั่งได้">
 <div class="felt" id="felt">
@@ -56,6 +56,7 @@
 </div>
 </div>
 <div class="panel player-controls">
+<div id="leg-picker" aria-label="เลือกขาของคุณ" hidden></div>
 <form id="bet-form" class="coin-form" hidden>
 <div class="bet-summary"><strong>เลือกชิป</strong><output id="bet-total"></output></div>
 <div id="chip-tray" aria-label="ชิปสำหรับลงเหรียญ"></div>
@@ -116,6 +117,16 @@
 <button class="secondary" id="summary-close" type="button" autofocus>กลับโต๊ะ</button>
 </header>
 <ul id="summary-players"></ul>
+</dialog>
+<dialog id="seating-dialog" aria-labelledby="seating-title">
+<button class="text dialog-close" id="seating-close" type="button">ปิด</button>
+<h2 id="seating-title">ที่นั่งและจำนวนขา</h2>
+<div id="leg-count" aria-label="จำนวนขา"></div>
+<p id="seating-note"></p>
+<label for="move-seat">เลือกขาที่จะย้าย</label>
+<select id="move-seat"></select>
+<div id="seat-map"></div>
+<p id="seating-error" role="status"></p>
 </dialog>
 <p id="notice" class="notice" role="status" hidden></p>
 <details><summary>กติกาของโต๊ะนี้</summary><p>เล่นได้ 2–20 คนด้วยเหรียญในเกม บัญชีใหม่เริ่มที่ 500 เหรียญ ยอดเดียวกันใช้ได้ทุกห้อง เจ้ามือตั้งลิมิตต่อมือและส่งต่อให้คนอื่นได้ ไพ่ A มีค่า 1 ส่วน 10/J/Q/K มีค่า 0 บวกแล้วดูหลักหน่วย</p><p>ไพ่สองใบแรกได้ 8 หรือ 9 คือป๊อกและอยู่ทันที ป๊อกชนะมือปกติ คนที่เหลือเลือกจั่วเพิ่มหนึ่งใบหรืออยู่ เจ้ามือเลือกทีหลัง ถ้าเจ้ามือได้ป๊อก ลูกวงยังเลือกจั่วหรืออยู่ได้และจะเห็นป๊อกเจ้ามือตอนจบรอบ ผู้เล่นเทียบกับเจ้ามือ แต้มเสมอไม่มีใครเสียเหรียญ</p><p>ไพ่ดอกเดียวกันหรือหน้าเดียวกันทั้งมือได้ 2 เด้งสำหรับสองใบ หรือ 3 เด้งสำหรับสามใบ ผู้ชนะรับเหรียญที่ลงคูณเด้งของตัวเอง ระบบกันยอดแพ้ได้สูงสุดตามกติกาของห้อง นั่งได้สูงสุด 20 คน แจกไพ่ไม่เกิน 17 คนรวมเจ้ามือในแต่ละรอบ</p></details>

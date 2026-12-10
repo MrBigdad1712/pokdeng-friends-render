@@ -65,7 +65,43 @@ function expireRooms(state) {
   for (const [code, room] of Object.entries(state.rooms)) if (room.touched < cutoff) delete state.rooms[code];
 }
 function syncWallets(room, state) {
-  for (const player of room.players) if (!player.ai) player.coins = state.accounts[player.id].coins;
+  for (const player of room.players) if (!player.ai) player.coins = state.accounts[ownerOf(player)].coins;
+}
+const ownerOf=player=>player.owner || player.id;
+const ownedSeats=(room,id)=>room.players.filter(player=>ownerOf(player)===id);
+const primarySeat=player=>!player.owner;
+function plannedSeats(room) {
+  return room.players.length+Object.entries(room.seatWishes || {}).reduce((delta,[id,count])=>delta+count-ownedSeats(room,id).length,0);
+}
+function placeSeats(room) {
+  const taken=new Set();
+  for(const player of room.players) {
+    if(!Number.isInteger(player.position) || player.position<1 || player.position>room.rules.seats || taken.has(player.position)) delete player.position;
+    else taken.add(player.position);
+  }
+  for(const player of room.players.filter(item=>!item.position)) {
+    let position=1;
+    while(taken.has(position)) position++;
+    taken.add(position);
+    player.position=position;
+  }
+}
+function resizeSeats(room,id,count) {
+  const own=ownedSeats(room,id).sort((a,b)=>(a.leg||1)-(b.leg||1));
+  const base=own[0];
+  const removed=new Set(own.slice(count).map(player=>player.id));
+  room.players=room.players.filter(player=>!removed.has(player.id));
+  for(let index=own.length;index<count;index++) {
+    room.players.push({id:'seat-'+randomBytes(10).toString('hex'),owner:id,leg:index+1,name:base.name,avatar:base.avatar,
+      coins:base.coins,bet:0,cards:[],ready:false,done:false,change:0});
+  }
+  placeSeats(room);
+}
+function applySeatWishes(room) {
+  const wishes=Object.entries(room.seatWishes);
+  for(const [id,count] of wishes.filter(([id,count])=>count<ownedSeats(room,id).length)) resizeSeats(room,id,count);
+  for(const [id,count] of wishes.filter(([id,count])=>count>ownedSeats(room,id).length)) resizeSeats(room,id,count);
+  room.seatWishes={};
 }
 const assets = new Map([
   ['/', 'index.html', 'text/html'], ['/style.css', 'style.css', 'text/css'], ['/app.js', 'app.js', 'text/javascript'],
@@ -118,6 +154,8 @@ function normalize(room) {
   room.actions ||= {};
   room.chat ||= [];
   room.timeline ||= [];
+  room.seatWishes ||= {};
+  placeSeats(room);
   room.dealerRounds ??= 0;
   return room;
 }
@@ -130,9 +168,10 @@ function transition(room, stage, ms = 0) {
 function addPlayer(room, user) {
   const player = room.players.find(item => item.id === user.id);
   if (player) { player.lastSeen = Date.now(); return; }
-  if (room.players.length >= room.rules.seats) fail('ห้องเต็มแล้ว', 409);
+  if (room.players.length >= room.rules.seats || plannedSeats(room)>=room.rules.seats) fail('ห้องเต็มแล้ว', 409);
   if (room.phase === 'playing' && !room.rules.spectators) fail('โต๊ะนี้ไม่รับผู้ชมระหว่างรอบ', 409);
   room.players.push({ id: user.id, name: user.display || user.name, avatar: user.avatar || '♠', coins: user.coins, bet: 0, cards: [], done: room.phase === 'playing', ready:false, lastSeen:Date.now(), change: 0 });
+  placeSeats(room);
 }
 function view(room, id) {
   normalize(room);
@@ -142,15 +181,19 @@ function view(room, id) {
     remaining: room.deck?.length || 0, me:id, host:room.host, dealer:room.dealer, paused:Boolean(room.paused), practiceAI:Boolean(room.ai),
     chat:room.chat, effects:recentEffects(room.code), timeline:room.timeline, options: optionsFor(room,id),
     preselect: preselectionFor(room,id),
+    desiredLegs:room.seatWishes[id] || ownedSeats(room,id).length,
     players:room.players.map(player => {
+      const mine=ownerOf(player)===id;
       const announcedPok = player.id!==room.dealer && player.viewed === 2 && player.cards.length === 2
         && hand(player.cards,room.rules.special).pok;
-      const visible = player.id === id || room.phase === 'result' || announcedPok;
-      return { id:player.id, name:player.name, avatar:player.avatar, coins:player.coins, bet:player.bet,
-        ready:Boolean(player.ready), online:player.ai || online(player.id), active:player.cards.length > 0, cards:visible ? player.cards : player.cards.map(() => null),
+      const visible = mine || room.phase === 'result' || announcedPok;
+      return { id:player.id, owner:ownerOf(player), leg:player.leg || 1, position:player.position, name:player.name, avatar:player.avatar, coins:player.coins, bet:player.bet,
+        ready:Boolean(player.ready), online:player.ai || online(ownerOf(player)), active:player.cards.length > 0, cards:visible ? player.cards : player.cards.map(() => null),
         hand:visible && player.cards.length ? hand(player.cards,room.rules.special) : null,
-        viewing:player.id === id && needsCardView(room,player),
-        viewed:player.id === id ? player.viewed || 0 : undefined,
+        viewing:mine && needsCardView(room,player),
+        viewed:mine ? player.viewed || 0 : undefined,
+        options:mine ? optionsFor(room,player.id) : undefined,
+        preselect:mine ? preselectionFor(room,player.id) : undefined,
         change:room.phase === 'result' ? player.change : null, outcome:room.phase === 'result' ? player.outcome : null };
     }),
   };
@@ -204,15 +247,23 @@ function settle(room,state) {
   }
   dealer.outcome = room.players.every(player => player === dealer || !player.cards.length || player.outcome === 'tie') ? 'tie'
     : dealerDelta > 0 ? 'win' : dealerDelta < 0 ? 'lose' : 'tie';
+  const settled=new Map();
   for (const player of room.players.filter(item=>item.cards.length && !item.ai)) {
-    const account=state.accounts[player.id];
-    account.coins+=player.change;
-    player.coins=account.coins;
+    const id=ownerOf(player);
+    if(!settled.has(id)) settled.set(id,[]);
+    settled.get(id).push({seatId:player.id,leg:player.leg||1,hand:hand(player.cards,room.rules.special),
+      cards:player.cards,choice:player.choice,dealer:player===dealer,change:player.change,outcome:player.outcome});
+  }
+  for (const [id,hands] of settled) {
+    const account=state.accounts[id];
+    const change=hands.reduce((sum,item)=>sum+item.change,0);
+    account.coins+=change;
     account.history ||= [];
-    account.history.unshift({ roundId:room.roundId, code:room.code, at:Date.now(), hand:hand(player.cards,room.rules.special),
-      cards:player.cards, choice:player.choice, dealer:player===dealer, change:player.change, coins:account.coins, outcome:player.outcome, reason:'settlement' });
+    const outcome=hands.length===1 ? hands[0].outcome : change>0 ? 'win' : change<0 ? 'lose' : 'tie';
+    account.history.unshift({...hands[0],hands,roundId:room.roundId,code:room.code,at:Date.now(),change,coins:account.coins,outcome,reason:'settlement'});
     account.history=account.history.slice(0,250);
   }
+  syncWallets(room,state);
   room.phase='result';
   transition(room,'ROUND_END');
 }
@@ -265,7 +316,7 @@ function setDealer(room, id) {
 }
 function prepare(room, rotate = true) {
   transition(room,'NEXT_ROUND');
-  const eligible=room.players.filter(item=>item.coins >= (room.rules.special ? 5 : 3) || room.rules.mode==='practice');
+  const eligible=room.players.filter(item=>primarySeat(item) && (item.coins >= (room.rules.special ? 5 : 3) || room.rules.mode==='practice'));
   if (rotate && room.dealerRounds>=room.rules.tenure && eligible.length>1) {
     transition(room,'DEALER_SELECTION');
     const current=eligible.findIndex(item=>item.id===room.dealer);
@@ -280,24 +331,28 @@ function prepare(room, rotate = true) {
   room.paused=false;
   room.deck=[];
   room.turn=null;
+  applySeatWishes(room);
   room.limit=room.rules.mode==='practice' ? room.limit : Math.max(1,Math.min(room.limit,Math.floor(dealer.coins/(room.rules.special ? 5 : 3))));
-  for (const item of room.players) Object.assign(item,{bet:0,cards:[],done:false,change:0,choice:null,queuedChoice:null,outcome:null});
+  for (const item of room.players) Object.assign(item,{bet:0,cards:[],ready:false,done:false,change:0,choice:null,queuedChoice:null,outcome:null});
   transition(room,'BETTING');
 }
 function startRound(room,state) {
   const dealer=room.players.find(item=>item.id===room.dealer);
-  const possible=room.players.filter(item=>item!==dealer && item.bet>0)
+  const possible=room.players.filter(item=>ownerOf(item)!==ownerOf(dealer) && item.bet>0)
     .sort((a,b)=>(a.lastPlayed||0)-(b.lastPlayed||0));
   const selected=possible.slice(0,room.rules.active-1);
   if (!selected.length) fail('รอเพื่อนลงเหรียญหรือเข้าคิวอย่างน้อย 1 คน');
   const seated=new Set([dealer,...selected].map(item=>item.id));
+  const accountIds=new Set([dealer,...selected].map(ownerOf));
   const risk=room.rules.special ? 5 : 3;
   if (room.rules.mode!=='practice') {
-    if (selected.some(item=>item.bet*risk>item.coins)) fail('ผู้เล่นมีเหรียญไม่พอ ให้ปรับยอดก่อน',409);
+    const commitments=new Map();
+    for(const item of selected) commitments.set(ownerOf(item),(commitments.get(ownerOf(item))||0)+item.bet*risk);
+    if ([...commitments].some(([id,amount])=>amount>state.accounts[id].coins)) fail('เหรียญรวมทุกขาไม่พอ ให้ปรับยอดก่อน',409);
     if (selected.reduce((total,item)=>total+item.bet,0)*risk>dealer.coins) fail('เหรียญเจ้ามือค้ำไม่พอ',409);
   }
   const active=Object.values(state.rooms).some(other=>other!==room && other.phase==='playing'
-    && other.players.some(item=>item.cards.length && seated.has(item.id)));
+    && other.players.some(item=>item.cards.length && accountIds.has(ownerOf(item))));
   if (active) fail('มีผู้เล่นกำลังเล่นในอีกห้อง',409);
   room.round++;
   room.roundId=randomBytes(12).toString('hex');
@@ -307,6 +362,7 @@ function startRound(room,state) {
   transition(room,'BET_LOCKED');
   transition(room,'SHUFFLING');
   room.deck=makeDeck();
+  room.players.sort((a,b)=>a.position-b.position);
   const seats=room.players.filter(item=>seated.has(item.id));
   for (const item of room.players) Object.assign(item,{cards:[],viewed:0,done:!seated.has(item.id),change:0,choice:null,queuedChoice:null,outcome:null});
   transition(room,'DEALING');
@@ -320,16 +376,34 @@ function startRound(room,state) {
   else transition(room,'CARD_VIEWING',room.rules.squeeze ? 0 : previewDelay);
 }
 function move(room,user,action,data,state) {
-  const player=room.players.find(item=>item.id===user.id);
+  const seatActions=['draw','stand','viewed','preselect','bet','seat','ready'];
+  const player=room.players.find(item=>item.id===(seatActions.includes(action) && data.seatId ? data.seatId : user.id));
+  if(!player || ownerOf(player)!==user.id) fail('ควบคุมได้เฉพาะขาของคุณ',403);
   const dealer=room.players.find(item=>item.id===room.dealer);
   const host=room.host===user.id;
   if (typeof data?.actionId!=='string' || !/^[a-zA-Z0-9-]{12,64}$/.test(data.actionId)) fail('รหัสคำสั่งไม่ถูกต้อง');
   if (room.actions[data.actionId]?.user === user.id) return;
   if (data.roundId!==room.roundId || data.version!==room.version) {
-    if (!(data.roundId===room.roundId && ['viewed','draw','stand','preselect'].includes(action))) fail('สถานะโต๊ะเปลี่ยนแล้ว ลองอีกครั้ง',409);
+    if (!(data.roundId===room.roundId && ['viewed','draw','stand','preselect','seat','legs'].includes(action))) fail('สถานะโต๊ะเปลี่ยนแล้ว ลองอีกครั้ง',409);
   }
   const risk=room.rules.special ? 5 : 3;
-  if (action==='chat') {
+  if (action==='seat') {
+    const position=data.position;
+    if(!Number.isInteger(position) || position<1 || position>room.rules.seats) fail('เลือกหมายเลขที่นั่งให้ถูกต้อง');
+    const occupant=room.players.find(item=>item.position===position);
+    if(occupant && ownerOf(occupant)!==user.id) fail('ที่นั่งนี้มีคนอยู่แล้ว',409);
+    if(occupant) occupant.position=player.position;
+    player.position=position;
+  } else if (action==='legs') {
+    const count=data.count;
+    if(!Number.isInteger(count) || count<1 || count>3) fail('เลือกได้ 1 ถึง 3 ขา');
+    const own=ownedSeats(room,user.id);
+    if(plannedSeats(room)-(room.seatWishes[user.id] || own.length)+count>room.rules.seats
+      || (room.phase==='waiting' && room.players.length-own.length+count>room.rules.seats)) fail('ที่นั่งว่างไม่พอ',409);
+    if(room.phase==='waiting') resizeSeats(room,user.id,count);
+    else if(count===own.length) delete room.seatWishes[user.id];
+    else room.seatWishes[user.id]=count;
+  } else if (action==='chat') {
     if (!room.rules.chat) fail('โต๊ะนี้ปิดแชต',403);
     if (player.lastMessage && Date.now()-player.lastMessage<1000) fail('รอสักครู่ก่อนส่งข้อความอีกครั้ง',429);
     const text=typeof data.text==='string' ? data.text.trim().slice(0,250) : '';
@@ -358,20 +432,20 @@ function move(room,user,action,data,state) {
     if (room.stage==='DRAW_VIEWING' && !room.players.some(item=>item.cards.length===3 && needsCardView(room,item))) finishViewing(room,state);
     if (!room.deadline && ['PLAYER_TURN','DEALER_TURN'].includes(room.stage)) startTurnClock(room);
   } else if (action==='preselect') {
-    const options=preselectionFor(room,user.id);
+    const options=preselectionFor(room,player.id);
     const choice=data.choice;
     if ((!options.draw && !options.stand) || (choice!==null && (!['draw','stand'].includes(choice) || !options[choice]))) {
       fail('ตั้งล่วงหน้าไม่ได้ในจังหวะนี้',409);
     }
     player.queuedChoice=choice;
   } else if (action==='draw' || action==='stand') {
-    if ((room.deadline && room.deadline<=Date.now()) || !optionsFor(room,user.id)[action]) fail('ตอนนี้ใช้คำสั่งนี้ไม่ได้',409);
+    if ((room.deadline && room.deadline<=Date.now()) || !optionsFor(room,player.id)[action]) fail('ตอนนี้ใช้คำสั่งนี้ไม่ได้',409);
     finishChoice(room,state,player,action);
   } else {
     if (room.phase==='playing') fail('รอให้จบรอบก่อน',409);
     if (action==='settings') {
       if (!host) fail('เฉพาะเจ้าของห้อง',403);
-      if (room.players.length>data.rules?.seats) fail('จำนวนที่นั่งน้อยกว่าสมาชิก');
+      if (Math.max(room.players.length,plannedSeats(room))>data.rules?.seats) fail('จำนวนที่นั่งน้อยกว่าขาที่จองไว้');
       room.rules=rulesFrom(room.ai ? {...data.rules,mode:'practice',dealerMode:'fixed'} : data.rules);
       prepare(room,false);
     } else if (action==='request') {
@@ -380,7 +454,7 @@ function move(room,user,action,data,state) {
       room.requests=room.requests.includes(user.id) ? room.requests.filter(id=>id!==user.id) : [...room.requests,user.id];
     } else if (action==='dealer' || action==='host' || action==='kick') {
       if (!host && (action!=='dealer' || dealer!==player)) fail('ไม่มีสิทธิ์เปลี่ยนโต๊ะ',403);
-      const next=room.players.find(item=>item.id===data.playerId);
+      const next=room.players.find(item=>item.id===data.playerId && primarySeat(item) && !item.ai);
       if (!next) fail('ไม่พบผู้เล่น');
       if (action==='dealer') {
         if(room.ai) fail('โต๊ะฝึกมีเจ้ามือ AI อยู่แล้ว');
@@ -390,21 +464,25 @@ function move(room,user,action,data,state) {
       } else if (action==='host') room.host=next.id;
       else {
         if (next.id===room.host || next.id===room.dealer) fail('ส่งต่อเจ้ามือหรือเจ้าของห้องก่อน');
-        room.players=room.players.filter(item=>item!==next);
+        room.players=room.players.filter(item=>ownerOf(item)!==next.id);
+        delete room.seatWishes[next.id];
         room.requests=room.requests.filter(id=>id!==next.id);
       }
     } else if (action==='ready') {
+      if(ownerOf(player)===ownerOf(dealer)) fail('ขาเจ้ามือไม่ต้องกดพร้อม',409);
       player.ready=!player.ready;
       transition(room,player.ready?'READY':'BETTING');
+      maybeAutoStart(room,state,dealer);
     } else if (action==='bet') {
-      if (room.phase!=='waiting' || player===dealer) fail('ยังลงเหรียญไม่ได้',409);
+      if (room.phase!=='waiting' || ownerOf(player)===ownerOf(dealer)) fail('ยังลงเหรียญไม่ได้',409);
       const amount=data.amount;
       if (!Number.isSafeInteger(amount) || amount<0 || amount>room.limit) fail('เกินลิมิตต่อมือ');
-      if (room.rules.mode!=='practice' && amount*risk>player.coins) fail('เหรียญไม่พอเผื่อจำนวนเด้ง');
+      const otherBets=ownedSeats(room,user.id).filter(item=>item!==player).reduce((sum,item)=>sum+item.bet,0);
+      if (room.rules.mode!=='practice' && (amount+otherBets)*risk>player.coins) fail('เหรียญรวมทุกขาไม่พอเผื่อจำนวนเด้ง');
       player.bet=amount;
       player.ready=amount>0;
       transition(room,'BETTING');
-      if (room.rules.autoStart && room.players.length>1 && room.players.filter(item=>item!==dealer).every(item=>item.ready)) startRound(room,state);
+      maybeAutoStart(room,state,dealer);
     } else {
       if (player!==dealer && !(host && (action==='start' || (room.ai && action==='prepare')))) fail('เฉพาะเจ้ามือ',403);
       if (action==='prepare') {
@@ -427,6 +505,11 @@ function move(room,user,action,data,state) {
   const ids=Object.keys(room.actions);
   if (ids.length>256) delete room.actions[ids[0]];
   room.version++;
+}
+function maybeAutoStart(room,state,dealer) {
+  if(!room.rules.autoStart) return;
+  const bettors=room.players.filter(item=>ownerOf(item)!==ownerOf(dealer));
+  if (bettors.every(item=>item.ready) && bettors.some(item=>item.bet>0)) startRound(room,state);
 }
 function currentAccount(state,session) {
   const account=session && state.accounts[session.id];
@@ -559,7 +642,7 @@ const server = createServer(async (req, res) => {
         addPlayer(room, user);
         if(data?.ai===true){
           room.ai=true;
-          room.rules=rulesFrom({...room.rules,mode:'practice',dealerMode:'fixed',active:2});
+          room.rules=rulesFrom({...room.rules,mode:'practice',dealerMode:'fixed',active:4});
           const bot={id:'ai:'+room.code,name:'เจ้ามือ AI',avatar:'♣',coins:0,bet:0,cards:[],done:false,ready:true,ai:true};
           room.players.push(bot);
           room.dealer=bot.id;
@@ -569,7 +652,7 @@ const server = createServer(async (req, res) => {
       });
       return send(res, result, 201);
     }
-    const route = path.match(/^\/api\/rooms\/(\d{6})(?:\/(join|draw|stand|viewed|preselect|start|reset|limit|bet|request|dealer|prepare|settings|ready|chat|pause|host|kick|effect|qr))?$/);
+    const route = path.match(/^\/api\/rooms\/(\d{6})(?:\/(join|draw|stand|viewed|preselect|seat|legs|start|reset|limit|bet|request|dealer|prepare|settings|ready|chat|pause|host|kick|effect|qr))?$/);
     if (!route) fail('ไม่พบหน้านี้', 404);
     const [, code, action] = route;
     function access(state) {
@@ -591,14 +674,14 @@ const server = createServer(async (req, res) => {
       const state = await readState();
       const { user, room } = access(state);
       return send(res, view({ ...room, players: room.players.map(player => ({
-        ...player, name:state.accounts[player.id]?.display||player.name, avatar:state.accounts[player.id]?.avatar||player.avatar, coins:state.accounts[player.id]?.coins ?? player.coins,
+        ...player, name:state.accounts[ownerOf(player)]?.display||player.name, avatar:state.accounts[ownerOf(player)]?.avatar||player.avatar, coins:state.accounts[ownerOf(player)]?.coins ?? player.coins,
       })) }, user.id));
     }
     if (req.method !== 'POST' || !action) fail('คำสั่งไม่ถูกต้อง', 405);
     const data = await input(req);
     if (action==='effect') {
       const {user,room}=access(await readState());
-      const target=room.players.find(player=>player.id===data.target && player.id!==user.id);
+      const target=room.players.find(player=>player.id===data.target && ownerOf(player)!==user.id);
       if (!target || !effectKinds.has(data.kind)) fail('เลือกเพื่อนและเอฟเฟกต์บนโต๊ะก่อน');
       const recent=recentEffects(code);
       if (recent.some(effect=>effect.from===user.id && effect.at>Date.now()-2200)) fail('เว้นจังหวะก่อนส่งเอฟเฟกต์อีกครั้ง',429);

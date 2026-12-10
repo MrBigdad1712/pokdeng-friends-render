@@ -40,10 +40,11 @@ export async function projectChanges(client, previous, state) {
     await client.query(`INSERT INTO pok_rooms VALUES($1,$2,$3,$4,$5) ON CONFLICT(id)
       DO UPDATE SET host_id=EXCLUDED.host_id,rules=EXCLUDED.rules,touched_at=EXCLUDED.touched_at`,
     [id,room.code,room.host,room.rules||{},instant(room.touched)]);
-    if(!old || !equal(old.players.map(p=>p.id),room.players.map(p=>p.id))){
+    const seats=players=>players.map(p=>[p.id,p.position,p.owner]);
+    if(!old || !equal(seats(old.players),seats(room.players))){
       await client.query('DELETE FROM pok_room_members WHERE room_id=$1',[id]);
       for(const [seat,player] of room.players.entries()){
-        await client.query('INSERT INTO pok_room_members VALUES($1,$2,$3,$4)',[id,seat,player.id,player.ai?null:player.id]);
+        await client.query('INSERT INTO pok_room_members VALUES($1,$2,$3,$4)',[id,player.position ?? seat+1,player.id,player.ai?null:player.owner||player.id]);
       }
     }
     const hasRound=Boolean(room.round && room.roundId && room.players.some(p=>p.cards.length));

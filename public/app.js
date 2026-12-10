@@ -19,6 +19,7 @@ let turnKey='';
 let betDraft=0;
 let chipDrag;
 let pendingBet;
+let selectedLeg='';
 let muted=new Set();
 const effectOptions={
   boom:['💣','💥','ระเบิดปุ้ง'], bonk:['🔨','⭐','โป๊กด้วยค้อนการ์ตูน'],
@@ -27,6 +28,12 @@ const effectOptions={
 };
 const effectDialog=get('effect-dialog');
 const summaryDialog=get('round-summary');
+const seatingDialog=get('seating-dialog');
+const isMine=(player,state=room)=>(player.owner||player.id)===state.me;
+const ownLegs=(state=room)=>state.players.filter(player=>isMine(player,state)).sort((a,b)=>(a.leg||1)-(b.leg||1));
+const chosenLeg=(state=room)=>ownLegs(state).find(player=>player.id===selectedLeg)||ownLegs(state)[0];
+const legLabel=player=>'ขา '+(player.leg||1);
+const seatLabel=player=>player.name+(player.leg>1?' · '+legLabel(player):'');
 let summaryKey='';
 let revealKey='';
 let revealTimer;
@@ -44,7 +51,7 @@ function renderEffects(effects, state) {
     const layer=make('div','','table-effect');
     layer.dataset.kind=effect.kind;
     layer.dataset.motion=state.rules.animation;
-    const modal=[summaryDialog,privateHand,effectDialog,get('details-modal')].find(dialog=>dialog.open);
+    const modal=[summaryDialog,privateHand,seatingDialog,effectDialog,get('details-modal')].find(dialog=>dialog.open);
     const seatRect=id=>[...document.querySelectorAll('.seat')].find(seat=>seat.dataset.player===id)?.getBoundingClientRect();
     const table=get('table-scroll').getBoundingClientRect();
     const clamp=(value,min,max)=>Math.max(min,Math.min(value,max));
@@ -67,7 +74,7 @@ function renderEffects(effects, state) {
   }
 }
 function renderEffectTargets() {
-  const targets=room.players.filter(player=>player.id!==room.me);
+  const targets=room.players.filter(player=>!isMine(player) && (!player.owner || player.owner===player.id));
   get('effect-open').hidden=!targets.length;
   const select=get('effect-target');
   const current=select.value;
@@ -230,11 +237,11 @@ function peelMask(dx,dy,progress) {
   return 'polygon('+polygon.map(([x,y])=>x+'% '+y+'%').join(',')+')';
 }
 function openHand(me,interactive) {
-  const key=room.code+':'+room.roundId+':'+me.cards.length+':'+interactive;
+  const key=room.code+':'+room.roundId+':'+me.id+':'+me.cards.length+':'+interactive;
   if(privateHand.open && privateHandKey===key) return;
   privateHandKey=key;
   privateHand.dataset.motion=room.rules.animation;
-  get('private-title').textContent=interactive && me.cards.length===3?'ลุ้นไพ่ที่จั่ว':'ไพ่ของคุณ';
+  get('private-title').textContent=(interactive && me.cards.length===3?'ลุ้นไพ่ที่จั่ว':'ไพ่ของคุณ')+(ownLegs().length>1?' · '+legLabel(me):'');
   const row=cards(me.cards);
   get('private-cards').replaceChildren(row);
   const confirm=get('private-confirm');
@@ -299,7 +306,7 @@ function openHand(me,interactive) {
       const {code,roundId,version}=room;
       confirm.disabled=true;
       try {
-        show(await api('/rooms/'+code+'/viewed',{count:me.cards.length,roundId,version,actionId:actionId()}));
+        show(await api('/rooms/'+code+'/viewed',{seatId:me.id,count:me.cards.length,roundId,version,actionId:actionId()}));
       } catch(error) {
         get('private-error').textContent=error.message;
         showResult();
@@ -324,8 +331,8 @@ function openSummary(state) {
     get('summary-title').textContent='สรุปรอบ '+state.round;
     get('summary-players').replaceChildren(...players.map(player=>{
       const row=make('li','','summary-player');
-      const roles=[player.id===state.dealer?'เจ้ามือ':'',player.id===state.me?'คุณ':''].filter(Boolean);
-      const name=player.name+(roles.length?' · '+roles.join(' · '):'');
+      const roles=[player.id===state.dealer?'เจ้ามือ':'',isMine(player,state)?'คุณ':''].filter(Boolean);
+      const name=seatLabel(player)+(roles.length?' · '+roles.join(' · '):'');
       const identity=make('div','','summary-identity');
       identity.append(make('strong',name),make('span',handLabel(player.hand)+(player.outcome?' · '+outcomes[player.outcome]:'')));
       const change=player.change||0;
@@ -370,22 +377,23 @@ function showDealerReveal(state,dealer) {
   return summaryKey!==key;
 }
 function submitMove(name, data = {}) {
+  if(seatingDialog.open) get('seating-error').textContent='';
   return run(async () => {
     const { code, roundId, version } = room;
     show(await api('/rooms/' + code + '/' + name, { ...data, roundId, version, actionId:actionId() }));
   });
 }
-function action(label, name, secondary = false, disabled = false) {
+function action(label, name, secondary = false, disabled = false, data) {
   const button = make('button', label, secondary ? 'secondary' : '');
   button.type = 'button';
   button.disabled = disabled;
-  button.addEventListener('click', () => submitMove(name));
+  button.addEventListener('click', () => submitMove(name,data));
   return button;
 }
 function seat(player, state) {
   const node = make('div', '', 'seat');
   node.dataset.player=player.id;
-  const mine=player.id===state.me;
+  const mine=isMine(player,state);
   const dealer=player.id===state.dealer;
   if (mine) node.classList.add('is-me');
   if (dealer) node.classList.add('is-dealer');
@@ -398,17 +406,18 @@ function seat(player, state) {
     presence.setAttribute('aria-label',presence.title);
     portrait.append(presence);
   }
-  const name=make('strong',player.name,'seat-name');
-  name.title=player.name;
+  const name=make('strong',seatLabel(player),'seat-name');
+  name.title=seatLabel(player);
   const balance=make('small','◉ '+coinNumber.format(player.coins)+' เหรียญ','seat-balance');
   node.append(portrait,name,balance);
   if(role) node.append(make('small',role,'seat-role'));
+  if(player.position) node.append(make('span',String(player.position),'seat-number'));
   if (state.turn===player.id) {
     node.classList.add('active-turn');
     node.prepend(make('span','','turn-ring'));
   }
   if (player.cards.length) {
-    const shown=player.id===state.me && player.viewing
+    const shown=mine && player.viewing
       ? player.cards.map((card,index)=>index<player.viewed ? card : null)
       : player.cards;
     node.append(cards(shown));
@@ -434,8 +443,9 @@ function setInput(id, value, max) {
   }
 }
 function renderBet() {
-  const me=room.players.find(player=>player.id===room.me);
-  const limit=Math.min(room.limit,cap(me));
+  const me=chosenLeg();
+  const otherBets=ownLegs().filter(player=>player.id!==me.id).reduce((sum,player)=>sum+player.bet,0);
+  const limit=Math.max(0,Math.min(room.limit,room.rules.mode==='practice'?cap(me):cap(me)-otherBets));
   betDraft=Math.min(betDraft,limit);
   get('bet-total').textContent=betDraft+' / '+limit+' เหรียญ';
   get('table-bet').textContent=betDraft+' เหรียญ';
@@ -451,24 +461,27 @@ function addChip(value) {
 async function saveBet() {
   if(pendingBet || !room || get('bet-form').hidden) return;
   const {code,roundId}=room;
+  const seatId=chosenLeg().id;
   const job={};
   pendingBet=job;
-  const current=()=>pendingBet===job && room?.code===code && room.roundId===roundId && room.phase==='waiting';
+  renderLegPicker();
+  const current=()=>pendingBet===job && room?.code===code && room.roundId===roundId && room.phase==='waiting' && chosenLeg()?.id===seatId;
+  const committed=()=>room.players.find(player=>player.id===seatId).bet;
   const status=get('bet-status');
   status.textContent='กำลังลงชิป…';
   try {
-    while(current() && room.players.find(player=>player.id===room.me).bet!==betDraft) {
+    while(current() && committed()!==betDraft) {
       const amount=betDraft;
       try {
-        const next=await api('/rooms/'+code+'/bet',{amount,roundId,version:room.version,actionId:actionId()});
+        const next=await api('/rooms/'+code+'/bet',{seatId,amount,roundId,version:room.version,actionId:actionId()});
         if(current()) show(next);
       } catch(error) {
         if(error.status!==409 || !current()) throw error;
         const latest=await api('/rooms/'+code);
         if(!current()) return;
         show(latest);
-        if(current() && room.players.find(player=>player.id===room.me).bet!==betDraft) {
-          const next=await api('/rooms/'+code+'/bet',{amount:betDraft,roundId,version:room.version,actionId:actionId()});
+        if(current() && committed()!==betDraft) {
+          const next=await api('/rooms/'+code+'/bet',{seatId,amount:betDraft,roundId,version:room.version,actionId:actionId()});
           if(current()) show(next);
         }
       }
@@ -476,12 +489,13 @@ async function saveBet() {
     if(current()) status.textContent='ลงชิปแล้ว '+betDraft+' เหรียญ';
   } catch(error) {
     if(current()){
-      betDraft=room.players.find(player=>player.id===room.me).bet;
+      betDraft=committed();
       renderBet();
       status.textContent=error.message || 'ลงชิปไม่สำเร็จ';
     }
   } finally {
     if(pendingBet===job) pendingBet=null;
+    if(room?.code===code) renderLegPicker();
   }
 }
 for(const value of [1,2,5,10,20]) {
@@ -527,26 +541,27 @@ get('clear-bet').onclick=()=>{
 };
 function renderTurn(me) {
   const panel=get('turn-panel');
-  if(!room.options.draw && !room.options.stand) {
+  if(!me) {
     panel.hidden=true;
     turnKey='';
     return;
   }
-  const key=room.code+':'+room.roundId+':'+room.stage;
+  const key=room.code+':'+room.roundId+':'+room.stage+':'+me.id;
   if(turnKey===key && !panel.hidden) return;
   turnKey=key;
   panel.dataset.motion=room.rules.animation;
+  panel.querySelector('strong').textContent='ตาของคุณ'+(ownLegs().length>1?' · '+legLabel(me):'');
   get('turn-cards').replaceChildren(cards(me.cards));
   const choices=get('turn-choices');
   choices.replaceChildren();
-  if(room.options.draw) choices.append(action('จั่ว 1 ใบ','draw'));
-  if(room.options.stand) choices.append(action('อยู่','stand',true));
+  if(me.options.draw) choices.append(action('จั่ว 1 ใบ','draw',false,false,{seatId:me.id}));
+  if(me.options.stand) choices.append(action('อยู่','stand',true,false,{seatId:me.id}));
   panel.hidden=false;
   if(!navigator.vibrate?.([110,65,110])) soundNote(740);
 }
-function renderPreselection() {
+function renderPreselection(leg) {
   const panel=get('preselect-panel');
-  const {draw,stand,choice}=room.preselect||{};
+  const {draw,stand,choice}=leg.preselect||{};
   panel.hidden=!draw && !stand;
   if(panel.hidden) return;
   const actions=get('preselect-actions');
@@ -556,18 +571,110 @@ function renderPreselection() {
     const button=make('button',label,'secondary');
     button.type='button';
     button.setAttribute('aria-pressed',String(choice===value));
-    button.onclick=()=>submitMove('preselect',{choice:choice===value?null:value});
+    button.onclick=()=>submitMove('preselect',{seatId:leg.id,choice:choice===value?null:value});
     actions.append(button);
   }
   if(choice){
     const clear=make('button','ยกเลิก','text');
     clear.type='button';
-    clear.onclick=()=>submitMove('preselect',{choice:null});
+    clear.onclick=()=>submitMove('preselect',{seatId:leg.id,choice:null});
     actions.append(clear);
   }
   get('preselect-status').textContent=choice
     ? (choice==='draw'?'จะจั่ว 1 ใบ':'จะอยู่')+'ให้อัตโนมัติเมื่อถึงตา'
     : 'เลือกตอนนี้ หรือรอกดเมื่อถึงตาคุณ';
+}
+function renderMine(leg) {
+  const mine=get('mine');
+  mine.replaceChildren(make('strong','กระเป๋ารวม '+coinNumber.format(leg.coins)+' เหรียญ'));
+  if(leg.cards.length) {
+    const view=make('button','ดูไพ่'+(ownLegs().length>1?' '+legLabel(leg):'ของฉัน'),'secondary');
+    view.type='button';
+    view.onclick=()=>openHand(leg,leg.viewing);
+    mine.append(view);
+  }
+}
+function renderLegPicker() {
+  const picker=get('leg-picker');
+  const current=chosenLeg();
+  const own=ownLegs();
+  picker.hidden=own.length<2;
+  picker.replaceChildren(...own.map(player=>{
+    const tab=make('button',legLabel(player)+(player.bet?' · '+player.bet+' ชิป':''),'secondary');
+    tab.type='button';
+    tab.disabled=Boolean(pendingBet);
+    tab.setAttribute('aria-pressed',String(player.id===current.id));
+    tab.onclick=()=>{
+      selectedLeg=player.id;
+      betDraft=player.bet;
+      get('bet-status').textContent='';
+      renderLegPicker();
+      renderMine(player);
+      renderPreselection(player);
+      if(!get('bet-form').hidden) renderBet();
+      const ready=get('ready-leg');
+      if(ready) ready.textContent=readyLabel(player);
+    };
+    return tab;
+  }));
+}
+function readyLabel(leg) {
+  return (leg.ready?'ยกเลิกพร้อม':'พร้อมเล่น')+(ownLegs().length>1?' · '+legLabel(leg):'');
+}
+function renderSeating() {
+  const own=ownLegs();
+  const select=get('move-seat');
+  const previous=select.value || chosenLeg().id;
+  select.replaceChildren(...own.map(player=>{
+    const option=make('option',legLabel(player)+' · ที่ '+player.position);
+    option.value=player.id;
+    return option;
+  }));
+  if(own.some(player=>player.id===previous)) select.value=previous;
+  const chosen=select.value;
+  get('leg-count').replaceChildren(...[1,2,3].map(count=>{
+    const control=make('button',count+' ขา','secondary');
+    control.type='button';
+    control.setAttribute('aria-pressed',String(count===room.desiredLegs));
+    control.onclick=()=>submitMove('legs',{count});
+    return control;
+  }));
+  get('seating-note').textContent=room.desiredLegs!==own.length ? 'รอบถัดไปจะเล่น '+room.desiredLegs+' ขา'
+    : room.phase==='waiting'?(room.dealer===room.me?'ระหว่างเป็นเจ้ามือ ขาอื่นจะพักรอบนี้':'แต่ละขาลงชิปแยกกัน ใช้กระเป๋าเดียวกัน')
+    : 'ย้ายที่นั่งได้ทันที เพิ่มหรือลดขามีผลรอบถัดไป';
+  const seats=new Map(room.players.map(player=>[player.position,player]));
+  get('seat-map').replaceChildren(...Array.from({length:room.rules.seats},(_,index)=>{
+    const position=index+1;
+    const occupant=seats.get(position);
+    const button=make('button','','secondary');
+    button.type='button';
+    button.append(make('strong',String(position)),make('small',occupant?isMine(occupant)?legLabel(occupant):seatLabel(occupant):'ว่าง'));
+    button.disabled=occupant?.id===chosen || Boolean(occupant && !isMine(occupant));
+    button.setAttribute('aria-pressed',String(occupant?.id===chosen));
+    button.onclick=()=>submitMove('seat',{seatId:chosen,position});
+    return button;
+  }));
+}
+get('seating-open').onclick=()=>{
+  get('seating-error').textContent='';
+  renderSeating();
+  seatingDialog.showModal();
+};
+get('seating-close').onclick=()=>seatingDialog.close();
+get('move-seat').onchange=renderSeating;
+function renderTableSeats() {
+  const byPosition=new Map(room.players.map((player,index)=>[player.position||index+1,player]));
+  const last=Math.max(2,...byPosition.keys());
+  get('felt').style.setProperty('--table-width',Math.max(295,Math.ceil(last/2)*96+36)+'px');
+  get('table-scroll').classList.toggle('wide-table',last>6);
+  const top=[], bottom=[];
+  for(let position=1;position<=last;position++) {
+    const occupant=byPosition.get(position);
+    const node=occupant ? seat(occupant,room) : make('div',position+' · ว่าง','seat seat-vacant');
+    (position%2===0?top:bottom).push(node);
+  }
+  get('seats-top').replaceChildren(...top);
+  get('seats-bottom').replaceChildren(...bottom);
 }
 function show(next) {
   serverOffset=next.now-Date.now();
@@ -580,6 +687,7 @@ function show(next) {
   if (room?.stage!==next.stage) soundNote(next.stage==='ROUND_END'?560:360);
   const previous = room;
   room = next;
+  if(previous?.code!==room.code) selectedLeg='';
   account.coins = next.players.find(player => player.id === next.me).coins;
   get('lobby').hidden = true;
   get('game').hidden = false;
@@ -587,6 +695,12 @@ function show(next) {
   get('room-name-title').textContent=room.rules.name;
   connect(room.code);
   const me = room.players.find(player => player.id === room.me);
+  const leg=chosenLeg();
+  const owned=ownLegs();
+  const choiceSeat=owned.find(player=>player.id===room.turn && (player.options?.draw || player.options?.stand))
+    || owned.find(player=>player.options?.draw || player.options?.stand);
+  const viewingSeat=owned.find(player=>player.id===room.turn && player.viewing)
+    || (!choiceSeat && owned.find(player=>player.viewing));
   const dealer = room.players.find(player => player.id === room.dealer);
   const isDealer = room.me === room.dealer;
   const host = room.host === room.me;
@@ -594,36 +708,24 @@ function show(next) {
   const playing = room.phase === 'playing';
   if(playing && summaryDialog.open) summaryDialog.close();
   const status = (room.stage==='DRAW_VIEWING'?'กำลังดูไพ่ที่จั่ว':stageNames[room.stage]||room.stage)+(room.round?' · รอบ '+room.round:'')
-    +(room.turn===room.me?' · ตาของคุณ':'');
+    +(owned.some(player=>player.id===room.turn)?' · ตาของคุณ':'');
   get('status').textContent = status;
   const total = room.players.reduce((sum, player) => sum + player.bet, 0);
-  const info=[['ผู้เล่น',room.players.length+'/'+room.rules.seats],['ลิมิต',room.limit],['ชิปบนโต๊ะ',total]];
+  const info=[['ที่นั่ง',room.players.length+'/'+room.rules.seats],['ลิมิต',room.limit],['ชิปบนโต๊ะ',total]];
   if(playing) info.push(['ไพ่เหลือ',room.remaining]);
   get('table-info').replaceChildren(...info.map(([label,value])=>{
     const tile=make('div','','table-metric');
     tile.append(make('strong',typeof value==='number'?coinNumber.format(value):value),make('small',label));
     return tile;
   }));
-  get('table-scroll').classList.toggle('wide-table',room.players.length>6);
   get('felt').dataset.motion=room.rules.animation;
   get('felt').dataset.stage=room.stage;
-  const others = room.players.filter(player => player.id !== room.me);
-  const columns = Math.ceil(room.players.length / 2);
-  get('felt').style.setProperty('--table-width', Math.max(295, columns * 96 + 36) + 'px');
-  const top=others.slice(0,columns);
-  const bottom=others.slice(columns);
-  bottom.splice(Math.floor(bottom.length/2),0,me);
-  get('seats-top').replaceChildren(...top.map(player=>seat(player,room)));
-  get('seats-bottom').replaceChildren(...bottom.map(player=>seat(player,room)));
-  get('mine').replaceChildren(make('strong', 'คุณมี ' + me.coins + ' เหรียญ'));
-  if(me.viewing) openHand(me,true);
-  else if(privateHand.open && privateHandKey!==room.code+':'+room.roundId+':'+me.cards.length+':false') privateHand.close();
-  if(me.cards.length){
-    const view=make('button','ดูไพ่ของฉัน','secondary');
-    view.type='button';
-    view.addEventListener('click',()=>openHand(me,me.viewing));
-    get('mine').append(view);
-  }
+  renderTableSeats();
+  renderMine(leg);
+  if(viewingSeat) openHand(viewingSeat,true);
+  else if(privateHand.open && (choiceSeat || privateHandKey.endsWith(':true')
+    || previous?.roundId!==room.roundId || previous?.code!==room.code)) privateHand.close();
+  if(seatingDialog.open) renderSeating();
 
   get('bet-form').hidden = !waiting || isDealer;
   get('chip-drop').hidden = !waiting || isDealer;
@@ -635,15 +737,16 @@ function show(next) {
   }
   if (waiting) {
     if(!previous || previous.code!==room.code || previous.phase!==room.phase || previous.dealer!==room.dealer
-      || (!pendingBet && previous.players.find(player=>player.id===room.me)?.bet!==me.bet)) betDraft=me.bet;
+      || (!pendingBet && previous.players.find(player=>player.id===leg.id)?.bet!==leg.bet)) betDraft=leg.bet;
     if(!isDealer) renderBet();
     setInput('limit', room.limit, cap(me));
   }
 
   const actions = get('actions');
   actions.replaceChildren();
-  renderTurn(me);
-  renderPreselection();
+  renderLegPicker();
+  renderTurn(choiceSeat);
+  renderPreselection(leg);
   const revealing=showDealerReveal(room,dealer);
   if(room.phase==='result') {
     const summary=make('button','ดูสรุปรอบ','secondary');
@@ -655,7 +758,7 @@ function show(next) {
     if(!revealing && summaryKey!==room.code+':'+room.roundId) openSummary(room);
   }
   if (playing) {
-    if (me.active && !me.viewing && !room.options.draw && !room.options.stand && !room.paused) {
+    if (me.active && !viewingSeat && !choiceSeat && !room.paused) {
       const current=room.players.find(player=>player.id===room.turn);
       const wait=me.hand?.pok ? 'ได้ป๊อกแล้ว รอเปิดผล'
         : me.cards.length===3 ? 'จั่วแล้ว รอเปิดผล'
@@ -672,13 +775,19 @@ function show(next) {
       actions.append(prepare);
     }
   }
-  if(waiting && !isDealer) actions.append(action(me.ready?'ยกเลิกพร้อม':'พร้อมเล่น','ready',true));
+  if(waiting && !isDealer) {
+    const ready=make('button',readyLabel(leg),'secondary');
+    ready.id='ready-leg';
+    ready.type='button';
+    ready.onclick=()=>submitMove('ready',{seatId:chosenLeg().id});
+    actions.append(ready);
+  }
   if(!isDealer && !playing && !room.practiceAI) actions.append(action(room.requests.includes(room.me)?'ยกเลิกคำขอเป็นเจ้า':'ขอเป็นเจ้ามือ','request',true));
   if(host || isDealer) actions.append(action(room.paused?'เล่นต่อ':'พักโต๊ะ','pause',true));
   renderChat();
   renderEffectTargets();
   renderEffects(next.effects,next);
-  const choices = room.players.filter(player => player.id !== room.dealer && (player.coins >= (room.rules.special?5:3) || room.rules.mode==='practice'))
+  const choices = room.players.filter(player => player.id !== room.dealer && (!player.owner || player.owner===player.id) && (player.coins >= (room.rules.special?5:3) || room.rules.mode==='practice'))
     .sort((a, b) => Number(room.requests.includes(b.id)) - Number(room.requests.includes(a.id)));
   get('dealer-form').hidden = room.practiceAI || playing || (!host && !isDealer) || !choices.length;
   const select = get('dealer');
@@ -705,7 +814,11 @@ async function run(task) {
   if (busy) return;
   busy = true;
   notice();
-  try { await task(); } catch (error) { notice(error.message || 'เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง'); }
+  try { await task(); } catch (error) {
+    const message=error.message || 'เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง';
+    if(seatingDialog.open) get('seating-error').textContent=message;
+    else notice(message);
+  }
   finally { busy = false; }
 }
 get('entry').addEventListener('submit', event => {
@@ -721,6 +834,7 @@ get('entry').addEventListener('submit', event => {
   });
 });
 function lobby() {
+  seatingDialog.close();
   clearTimeout(revealTimer);
   revealKey='';
   get('dealer-reveal').hidden=true;
@@ -909,7 +1023,7 @@ get('room-settings').addEventListener('click',()=>{
     });
   }
   const extra=make('div','','actions');
-  if(editable) for(const player of room.players.filter(p=>p.id!==room.me)){
+  if(editable) for(const player of room.players.filter(p=>p.id!==room.me && (!p.owner || p.id===p.owner))){
     extra.append(button('ส่งต่อห้องให้ '+player.name,()=>{submitMove('host',{playerId:player.id});get('details-modal').close();}));
     if(player.id!==room.dealer) extra.append(button('นำ '+player.name+' ออกจากห้อง',()=>{submitMove('kick',{playerId:player.id});get('details-modal').close();}));
   }
@@ -938,7 +1052,7 @@ get('chat-form').addEventListener('submit',event=>{
   get('message').value='';
 });
 get('mute').addEventListener('click',()=>{
-  modal('ซ่อนข้อความ',...room.players.filter(p=>p.id!==room.me).map(p=>button((muted.has(p.id)?'แสดง ':'ซ่อน ')+p.name,()=>{
+  modal('ซ่อนข้อความ',...room.players.filter(p=>!isMine(p) && (!p.owner || p.id===p.owner)).map(p=>button((muted.has(p.id)?'แสดง ':'ซ่อน ')+p.name,()=>{
     if(muted.has(p.id)) muted.delete(p.id); else muted.add(p.id);
     renderChat();
     get('details-modal').close();
@@ -1011,7 +1125,12 @@ get('profile-button').addEventListener('click',()=>run(async()=>{
   for(const item of history){
     const entry=make('details');
     entry.append(make('summary',new Date(item.at).toLocaleString('th-TH')+' · '+(outcomes[item.outcome]||'')+' · '+(item.change>0?'+':'')+item.change+' เหรียญ'));
-    entry.append(cards(item.cards||[]),make('p',handLabel(item.hand)+' · คงเหลือ '+item.coins));
+    const hands=item.hands?.length ? item.hands : [item];
+    for(const detail of hands) {
+      const description=handLabel(detail.hand)+(hands.length>1?' · '+(detail.change>0?'+':'')+detail.change+' เหรียญ':'');
+      entry.append(make('p',(hands.length>1?legLabel(detail)+' · ':'')+description),cards(detail.cards||[]));
+    }
+    entry.append(make('p','คงเหลือ '+item.coins+' เหรียญ'));
     stats.append(entry);
   }
   modal('โปรไฟล์และประวัติ',form,friends,stats);

@@ -311,3 +311,19 @@ body:has(#turn-panel:not([hidden])){padding-bottom:220px}
 .seat .card-pip{font-size:.63em}
 .seat .ace-card .card-pip{font-size:1.15em}
 .seat .portrait-card .card-index{font-size:.71em}
+
+#leg-picker,#leg-count{display:flex;justify-content:center;gap:7px;flex-wrap:wrap;margin:8px 0}
+#leg-picker button[aria-pressed=true],#leg-count button[aria-pressed=true]{background:#176752;color:#fff;border-color:#12513f}
+#seating-dialog{width:min(94vw,540px)}
+#seating-dialog .dialog-close{float:right}
+#seating-title{margin:0 0 9px}
+#seating-note{margin:8px 0 12px}
+#seat-map{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:12px}
+#seat-map button{min-width:0;display:grid;justify-items:center;gap:2px;padding:4px;white-space:normal}
+#seat-map small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#seat-map button[aria-pressed=true]{border-color:#2b785e;background:#d4eddf;opacity:1}
+#seating-error{color:#99382b;margin-top:8px}
+#seating-error:empty{display:none}
+#felt .seat.seat-vacant{border-style:dashed;background:#123d3473;box-shadow:none;color:#daeade;font-size:.86rem}
+.seat-number{position:absolute;left:5px;top:3px;font-size:.7rem;color:#f5d48f;font-variant-numeric:tabular-nums}
+@media(max-width:650px){#game .room-tools{max-width:54%}#game #seating-open{flex:1 1 100%}}
