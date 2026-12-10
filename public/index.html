@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#102b26">
+<meta name="theme-color" content="#fff7e9">
 <title>วงป๊อก · ป๊อกเด้งกับเพื่อน</title>
 <link rel="stylesheet" href="/style.css">
 <script src="/app.js" defer></script>
@@ -12,7 +12,7 @@
 <main>
 <header><a href="/" class="brand">♠ วงป๊อก</a><span>ป๊อกเด้งกับเพื่อน</span></header>
 <section id="lobby" class="panel">
-<div class="illustration" aria-hidden="true"><div class="card red">Q<span>♥</span></div><div class="card">9<span>♠</span></div></div>
+<img class="lobby-banner" src="/table-banner.webp" alt="" width="1200" height="675">
 <h1>ตั้งวงป๊อกเด้ง</h1><p>คนละมือถือ เล่นโต๊ะเดียวกัน</p>
 <form id="account-form">
 <label for="name">ชื่อบัญชี</label>
@@ -39,7 +39,7 @@
 <div class="felt" id="felt">
 <div class="seats" id="seats-top"></div>
 <div class="felt-center">
-<div class="suits" aria-hidden="true">♠ ♥ ♦ ♣</div>
+<div class="suits" aria-hidden="true">♠ <span>♥</span> <span>♦</span> ♣</div>
 <p id="status" aria-live="polite"></p>
 <div id="table-info"></div><div id="timer" aria-label="เวลาที่เหลือ"></div>
 </div>
@@ -63,16 +63,25 @@
 <div class="join"><select id="dealer" required></select><button class="secondary">เปลี่ยน</button></div>
 </form>
 </div>
+<div class="effect-bar"><button id="effect-open" class="secondary" type="button" hidden>✨ ส่งเอฟเฟกต์</button></div>
 </section>
 <details id="chat-panel" hidden>
 <summary>แชตโต๊ะ</summary>
 <div id="messages" aria-live="polite"></div>
 <form id="chat-form"><label for="message">ข้อความ</label><div class="join"><input id="message" maxlength="250" required><button>ส่ง</button></div></form>
-<div class="actions"><button class="secondary" id="reaction" type="button">👏</button><button class="secondary" id="mute" type="button">ซ่อนข้อความผู้เล่น</button></div>
+<div class="actions"><button class="secondary" id="mute" type="button">ซ่อนข้อความผู้เล่น</button></div>
 </details>
 <dialog id="details-modal">
 <button class="text" id="close-modal" type="button">ปิด</button>
 <div id="modal-content"></div>
+</dialog>
+<dialog id="effect-dialog" aria-labelledby="effect-title">
+<button id="effect-close" class="text" type="button">ปิด</button>
+<h2 id="effect-title">ส่งเอฟเฟกต์</h2>
+<label for="effect-target">ส่งให้</label>
+<select id="effect-target"></select>
+<div id="effect-options"></div>
+<p id="effect-error" role="status"></p>
 </dialog>
 <dialog id="private-hand" aria-labelledby="private-title">
 <h2 id="private-title">ไพ่ของคุณ</h2>

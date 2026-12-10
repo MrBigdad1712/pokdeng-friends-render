@@ -69,7 +69,20 @@ function syncWallets(room, state) {
 }
 const assets = new Map([
   ['/', 'index.html', 'text/html'], ['/style.css', 'style.css', 'text/css'], ['/app.js', 'app.js', 'text/javascript'],
+  ['/table-banner.webp', 'table-banner.webp', 'image/webp'],
 ].map(([path, file, type]) => [path, [readFileSync(new URL('./public/' + file, import.meta.url)), type]]));
+const effects = new Map();
+const effectKinds = new Set(['boom','bonk','egg','hearts','party','flower']);
+function recentEffects(code) {
+  return (effects.get(code) || []).filter(effect=>effect.at>Date.now()-8000);
+}
+setInterval(()=>{
+  for (const code of effects.keys()) {
+    const recent=recentEffects(code);
+    if (recent.length) effects.set(code,recent);
+    else effects.delete(code);
+  }
+},10000).unref();
 
 function fail(message, status = 400) {
   throw Object.assign(new Error(message), { status });
@@ -126,7 +139,7 @@ function view(room, id) {
     code: room.code, round: room.round, roundId:room.roundId, version:room.version, stage:room.stage, deadline:room.deadline,
     now:Date.now(), turn:room.turn, rules:room.rules, phase: room.phase, limit: room.limit, requests: room.requests,
     remaining: room.deck?.length || 0, me:id, host:room.host, dealer:room.dealer, paused:Boolean(room.paused), practiceAI:Boolean(room.ai),
-    chat:room.chat, timeline:room.timeline, options: optionsFor(room,id),
+    chat:room.chat, effects:recentEffects(room.code), timeline:room.timeline, options: optionsFor(room,id),
     players:room.players.map(player => {
       const announcedPok = player.viewed === 2 && player.cards.length === 2
         && hand(player.cards,room.rules.special).pok;
@@ -530,7 +543,7 @@ const server = createServer(async (req, res) => {
       });
       return send(res, result, 201);
     }
-    const route = path.match(/^\/api\/rooms\/(\d{6})(?:\/(join|draw|stand|viewed|start|reset|limit|bet|request|dealer|prepare|settings|ready|chat|pause|host|kick|qr))?$/);
+    const route = path.match(/^\/api\/rooms\/(\d{6})(?:\/(join|draw|stand|viewed|start|reset|limit|bet|request|dealer|prepare|settings|ready|chat|pause|host|kick|effect|qr))?$/);
     if (!route) fail('ไม่พบหน้านี้', 404);
     const [, code, action] = route;
     function access(state) {
@@ -557,6 +570,20 @@ const server = createServer(async (req, res) => {
     }
     if (req.method !== 'POST' || !action) fail('คำสั่งไม่ถูกต้อง', 405);
     const data = await input(req);
+    if (action==='effect') {
+      const {user,room}=access(await readState());
+      const target=room.players.find(player=>player.id===data.target && player.id!==user.id);
+      if (!target || !effectKinds.has(data.kind)) fail('เลือกเพื่อนและเอฟเฟกต์บนโต๊ะก่อน');
+      const recent=recentEffects(code);
+      if (recent.some(effect=>effect.from===user.id && effect.at>Date.now()-2200)) fail('เว้นจังหวะก่อนส่งเอฟเฟกต์อีกครั้ง',429);
+      const effect={id:randomBytes(10).toString('hex'),kind:data.kind,from:user.id,to:target.id,at:Date.now()};
+      effects.set(code,[...recent.slice(-79),effect]);
+      const message=JSON.stringify({effect});
+      for (const entry of connections.values()) {
+        if (entry.code===code && entry.socket.readyState===1 && room.players.some(player=>player.id===entry.user)) entry.socket.send(message);
+      }
+      return send(res,effect);
+    }
     const result = await updateState(state => {
       expireRooms(state);
       const { user, room } = access(state);

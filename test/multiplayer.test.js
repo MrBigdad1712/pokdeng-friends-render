@@ -44,7 +44,7 @@ test('online room, private cards, timed turns, 17 active seats, idempotency and 
     assert.equal(response.status,status,endpoint+' '+JSON.stringify(data));
     return {data,cookie:response.headers.get('set-cookie')?.split(';')[0]};
   }
-  let ws;
+  let ws, friend;
   try{
     const names=Array.from({length:21},(_,n)=>({name:'Player '+n,password:'test-only-password'}));
     const users=[];
@@ -65,6 +65,21 @@ test('online room, private cards, timed turns, 17 active seats, idempotency and 
     await change(20,'join',{password:'invite'},409);
     ws=new WebSocket(server.base.replace('http','ws')+'/live/'+state.code,{headers:{Cookie:users[0],Origin:server.base}});
     await once(ws,'open');
+    friend=new WebSocket(server.base.replace('http','ws')+'/live/'+state.code,{headers:{Cookie:users[1],Origin:server.base}});
+    await once(friend,'message');
+    const beforeEffect=await status();
+    const effectMessage=once(friend,'message');
+    const target=state.players[1].id;
+    await req(path+'/effect',users[20],{kind:'egg',target},403);
+    await req(path+'/effect',users[0],{kind:'unknown',target},400);
+    const sent=(await req(path+'/effect',users[0],{kind:'egg',target})).data;
+    const [effectFrame]=await effectMessage;
+    assert.deepEqual(JSON.parse(effectFrame).effect,sent);
+    const afterEffect=await status(1);
+    assert.equal(afterEffect.version,beforeEffect.version);
+    assert.deepEqual(afterEffect.effects,[sent]);
+    assert.equal(afterEffect.players[1].coins,500);
+    await req(path+'/effect',users[0],{kind:'party',target},429);
     const message=once(ws,'message');
     const actionId=randomUUID();
     await change(0,'chat',{text:'hello',actionId});
@@ -151,5 +166,5 @@ test('online room, private cards, timed turns, 17 active seats, idempotency and 
     assert.equal(history[0].coins,balance);
     assert.equal(new Set(history.map(row=>row.roundId)).size,history.length);
     assert.equal((await fetch(server.base+path+'/qr',{headers:{Cookie:login.cookie}})).headers.get('content-type'),'image/png');
-  }finally{ws?.terminate();await server.close();}
+  }finally{ws?.terminate();friend?.terminate();await server.close();}
 });

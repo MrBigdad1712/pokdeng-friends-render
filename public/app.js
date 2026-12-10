@@ -16,6 +16,87 @@ let audioContext;
 let sound=false;
 let privateHandKey='';
 let muted=new Set();
+const effectOptions={
+  boom:['💣','💥','ระเบิดปุ้ง'], bonk:['🔨','⭐','โป๊กด้วยค้อนการ์ตูน'],
+  egg:['🥚','🍳','โยนไข่'], hearts:['💌','💖','ส่งหัวใจ'],
+  party:['🎉','✨','ฉลอง'], flower:['🌼','🌸','ส่งดอกไม้'],
+};
+const effectDialog=get('effect-dialog');
+const seenEffects=new Map();
+let sendingEffect=false;
+function renderEffects(effects, state) {
+  for(const [id,at] of seenEffects) if(Date.now()-at>12000) seenEffects.delete(id);
+  for(const effect of effects || []) {
+    const style=effectOptions[effect.kind];
+    const target=state.players.find(player=>player.id===effect.to);
+    const sender=state.players.find(player=>player.id===effect.from);
+    if(!style || !target || !sender || seenEffects.has(effect.id) || muted.has(sender.id)) continue;
+    seenEffects.set(effect.id,Date.now());
+    const layer=make('div','','table-effect');
+    layer.dataset.kind=effect.kind;
+    layer.dataset.motion=state.rules.animation;
+    const modal=[privateHand,effectDialog,get('details-modal')].find(dialog=>dialog.open);
+    const seatRect=id=>[...document.querySelectorAll('.seat')].find(seat=>seat.dataset.player===id)?.getBoundingClientRect();
+    const table=get('table-scroll').getBoundingClientRect();
+    const clamp=(value,min,max)=>Math.max(min,Math.min(value,max));
+    function point(id) {
+      const seat=seatRect(id);
+      if(!seat || modal) return [innerWidth/2,innerHeight*.23];
+      return [clamp(seat.x+seat.width/2,Math.max(24,table.left+24),Math.min(innerWidth-24,table.right-24)),
+        clamp(seat.y+seat.height/2,85,innerHeight-85)];
+    }
+    const [startX,startY]=point(sender.id);
+    const [endX,endY]=point(target.id);
+    for(const [key,value] of Object.entries({x:endX,y:endY,dx:startX-endX,dy:startY-endY})) layer.style.setProperty('--'+key,value+'px');
+    const launch=make('span',style[0],'effect-launch');
+    const burst=make('span',style[1],'effect-burst');
+    launch.setAttribute('aria-hidden','true');
+    burst.setAttribute('aria-hidden','true');
+    layer.append(launch,burst,make('span',sender.name+' → '+target.name+' · '+style[2],'effect-caption'));
+    (modal || document.body).append(layer);
+    setTimeout(()=>layer.remove(),2000);
+  }
+}
+function renderEffectTargets() {
+  const targets=room.players.filter(player=>player.id!==room.me);
+  get('effect-open').hidden=!targets.length;
+  const select=get('effect-target');
+  const current=select.value;
+  select.replaceChildren(...targets.map(player=>{
+    const option=make('option',player.avatar+' '+player.name);
+    option.value=player.id;
+    return option;
+  }));
+  if(targets.some(player=>player.id===current)) select.value=current;
+  if(!targets.length && effectDialog.open) effectDialog.close();
+}
+get('effect-open').onclick=()=>{
+  renderEffectTargets();
+  get('effect-error').textContent='';
+  effectDialog.showModal();
+};
+get('effect-close').onclick=()=>effectDialog.close();
+for(const [kind,[emoji,,label]] of Object.entries(effectOptions)) {
+  const button=make('button','','secondary');
+  button.type='button';
+  button.append(make('span',emoji),make('span',label));
+  button.onclick=async()=>{
+    if(sendingEffect || !room) return;
+    sendingEffect=true;
+    get('effect-error').textContent='';
+    const code=room.code;
+    try {
+      const effect=await api('/rooms/'+code+'/effect',{kind,target:get('effect-target').value});
+      effectDialog.close();
+      if(room?.code===code) renderEffects([effect],room);
+    } catch(error) {
+      get('effect-error').textContent=error.message;
+    } finally {
+      sendingEffect=false;
+    }
+  };
+  get('effect-options').append(button);
+}
 const stageNames={WAITING:'รอผู้เล่น',READY:'พร้อมเล่น',BETTING:'เปิดรับเหรียญ',CARD_VIEWING:'แจกไพ่',PLAYER_TURN:'ตาผู้เล่น',DEALER_TURN:'ตาเจ้ามือ',ROUND_END:'เปิดไพ่แล้ว',PAUSED:'พักเกม'};
 const outcomes={win:'ชนะ',lose:'แพ้',tie:'เสมอ'};
 function soundNote(hz=400) {
@@ -178,6 +259,7 @@ function action(label, name, secondary = false, disabled = false) {
 }
 function seat(player, state) {
   const node = make('div', '', 'seat');
+  node.dataset.player=player.id;
   if (player.id === state.me) node.classList.add('is-me');
   if (player.id === state.dealer) node.classList.add('is-dealer');
   const role = (player.id === state.me ? ' · คุณ' : '') + (player.id === state.dealer ? ' · เจ้า' : '');
@@ -211,7 +293,10 @@ function show(next) {
   serverOffset=next.now-Date.now();
   if(room?.code===next.code && room.version>next.version) return;
   if(room?.code===next.code && room.version===next.version && room.players.every((p,i)=>
-    p.coins===next.players[i]?.coins && p.name===next.players[i]?.name && p.online===next.players[i]?.online)) return;
+    p.coins===next.players[i]?.coins && p.name===next.players[i]?.name && p.online===next.players[i]?.online)) {
+    renderEffects(next.effects,next);
+    return;
+  }
   if (room?.stage!==next.stage) soundNote(next.stage==='ROUND_END'?560:360);
   const previous = room;
   room = next;
@@ -279,6 +364,8 @@ function show(next) {
   if(!isDealer && !playing && !room.practiceAI) actions.append(action(room.requests.includes(room.me)?'ยกเลิกคำขอเป็นเจ้า':'ขอเป็นเจ้ามือ','request',true));
   if(host || isDealer) actions.append(action(room.paused?'เล่นต่อ':'พักโต๊ะ','pause',true));
   renderChat();
+  renderEffectTargets();
+  renderEffects(next.effects,next);
   const choices = room.players.filter(player => player.id !== room.dealer && (player.coins >= (room.rules.special?5:3) || room.rules.mode==='practice'))
     .sort((a, b) => Number(room.requests.includes(b.id)) - Number(room.requests.includes(a.id)));
   get('dealer-form').hidden = room.practiceAI || playing || (!host && !isDealer) || !choices.length;
@@ -324,6 +411,8 @@ get('entry').addEventListener('submit', event => {
 });
 function lobby() {
   privateHand.close();
+  effectDialog.close();
+  document.querySelectorAll('.table-effect').forEach(effect=>effect.remove());
   room=null; live?.close(); live=null; get('chat-panel').hidden=true;
   get('game').hidden = true;
   get('lobby').hidden = false;
@@ -355,7 +444,14 @@ function connect(code) {
   const socket=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/live/'+code);
   socket.code=code;
   live=socket;
-  socket.addEventListener('message',()=>{ if(!busy) refresh(); });
+  socket.addEventListener('message',event=>{
+    if(room?.code!==code) return;
+    const {effect}=JSON.parse(event.data);
+    if(effect) {
+      if(!sendingEffect || effect.from!==room.me) renderEffects([effect],room);
+    }
+    else if(!busy) refresh();
+  });
 }
 async function refresh() {
   if(!room || busy || refreshing) return;
@@ -522,7 +618,6 @@ get('chat-form').addEventListener('submit',event=>{
   submitMove('chat',{text});
   get('message').value='';
 });
-get('reaction').addEventListener('click',()=>submitMove('chat',{text:'👏'}));
 get('mute').addEventListener('click',()=>{
   modal('ซ่อนข้อความ',...room.players.filter(p=>p.id!==room.me).map(p=>button((muted.has(p.id)?'แสดง ':'ซ่อน ')+p.name,()=>{
     if(muted.has(p.id)) muted.delete(p.id); else muted.add(p.id);
