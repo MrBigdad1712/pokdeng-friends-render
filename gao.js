@@ -11,13 +11,14 @@ export function gaoHand(cards) {
   const sameSuit = cards.every(card => card.suit === cards[0].suit);
   const score = points(cards);
   const triple = ranks[0] === ranks[2];
-  const straight = sameSuit && ranks[1] === ranks[0]+1 && ranks[2] === ranks[1]+1;
+  const straight = ranks[1] === ranks[0]+1 && ranks[2] === ranks[1]+1;
   const face = ranks.join(',') === '11,12,13';
-  if (triple) return { label:'ตอง', order:[4,ranks[0] === 3 ? 15 : ranks[0] === 1 ? 14 : ranks[0]] };
-  if (straight) return { label:'เรียงสี', order:[3,ranks[2],suit(top)] };
-  if (face) return { label:'เซียน', order:[2,suit(top)] };
+  if (triple) return { label:'ตอง', order:[5,ranks[0] === 3 ? 15 : ranks[0] === 1 ? 14 : ranks[0]] };
+  if (straight && sameSuit) return { label:'เรียงสี', order:[4,ranks[2],suit(cards[0])] };
+  if (face) return { label:'เซียน', order:[3,suit(top)] };
+  if (straight) return { label:'เรียง', order:[2,ranks[2],suit(cards.find(card => card.rank === ranks[2]))] };
   if (sameSuit) return { label:'สี', order:[1,top.rank === 1 ? 14 : top.rank,suit(top)] };
-  return { label:score+' แต้ม', order:[0,score,top.rank === 1 ? 14 : top.rank,suit(top)] };
+  return { label:score ? score+' แต้ม' : 'บอด', order:[0,score,top.rank === 1 ? 14 : top.rank,suit(top)] };
 }
 
 function compareHands(a,b) {

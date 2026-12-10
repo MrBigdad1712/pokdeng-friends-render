@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { gaoHand } from '../gao.js';
 import { compare, drawAllowed, hand, makeDeck, mustDraw, points, rulesFrom } from '../game.js';
 
 const cards = (...encoded) => encoded.map(([rank, suit]) => ({ rank, suit }));
@@ -46,4 +47,16 @@ test('draw ranges and capped seating', () => {
   assert.equal(drawAllowed(cards([3, 'S'], [13, 'D']), rules), true);
   assert.equal(mustDraw(cards([3, 'S'], [13, 'D']), rules), true);
   assert.equal(mustDraw(cards([4, 'S'], [13, 'D']), rules), false);
+});
+test('Gao Gae distinguishes straights, picture hands and straight flushes', () => {
+  const cards = (...values) => values.map(([suit,rank]) => ({suit,rank}));
+  const hands = [
+    cards(['H',2],['H',5],['H',8]),
+    cards(['C',1],['H',2],['S',3]),
+    cards(['C',11],['H',12],['S',13]),
+    cards(['S',11],['S',12],['S',13]),
+    cards(['C',3],['H',3],['S',3]),
+  ].map(gaoHand);
+  assert.deepEqual(hands.map(hand => hand.label),['สี','เรียง','เซียน','เรียงสี','ตอง']);
+  assert.deepEqual(hands.map(hand => hand.order[0]),[1,2,3,4,5]);
 });
