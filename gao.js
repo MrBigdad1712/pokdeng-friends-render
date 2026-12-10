@@ -19,7 +19,7 @@ export function gaoHand(cards) {
   if (straight && sameSuit) return { label:'เรียงสี', order:[4,ranks[2],suit(cards[0])] };
   if (face) return { label:'เซียน', order:[3,suit(top)] };
   if (straight) return { label:'เรียง', order:[2,ranks[2],suit(cards.find(card => card.rank === ranks[2]))] };
-  if (sameSuit) return { label:'สี', order:[1,top.rank === 1 ? 14 : top.rank,suit(top)] };
+  if (sameSuit) return { label:'สี', order:[1,suit(top),top.rank === 1 ? 14 : top.rank] };
   return { label:score ? score+' แต้ม' : 'บอด', order:[0,score,top.rank === 1 ? 14 : top.rank,suit(top)] };
 }
 

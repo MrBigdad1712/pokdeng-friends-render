@@ -60,3 +60,12 @@ test('Gao Gae distinguishes straights, picture hands and straight flushes', () =
   assert.deepEqual(hands.map(hand => hand.label),['สี','เรียง','เซียน','เรียงสี','ตอง']);
   assert.deepEqual(hands.map(hand => hand.order[0]),[1,2,3,4,5]);
 });
+
+test('Gao Gae flush compares suit before high card', () => {
+  const flush = (suit, ranks) => gaoHand(ranks.map(rank => ({suit,rank}))).order;
+  const diamonds = flush('D',[1,9,12]);
+  const hearts = flush('H',[13,7,3]);
+  assert.equal(diamonds[0],hearts[0]);
+  assert.ok(hearts[1] > diamonds[1]);
+  assert.ok(flush('H',[1,5,8])[2] > hearts[2]);
+});
