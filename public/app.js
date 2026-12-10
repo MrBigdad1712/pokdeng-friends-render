@@ -6,6 +6,7 @@ const make = (tag, content, css) => {
   return element;
 };
 let room = null;
+let account = null;
 let busy = false;
 let pollError = false;
 const invite = new URLSearchParams(location.search).get('room');
@@ -89,6 +90,7 @@ function show(next) {
   if (JSON.stringify(next) === JSON.stringify(room)) return;
   const previous = room;
   room = next;
+  account.coins = next.players.find(player => player.id === next.me).coins;
   get('lobby').hidden = true;
   get('game').hidden = false;
   get('room-code').textContent = room.code;
@@ -174,8 +176,6 @@ get('entry').addEventListener('submit', event => {
     const joining = event.submitter?.value === 'join';
     const code = get('code').value.trim();
     if (joining && !/^\d{6}$/.test(code)) throw new Error('ใส่รหัสห้อง 6 หลัก');
-    const result = await api('/profile', { name: get('name').value });
-    try { localStorage.setItem('pok-name', result.name); } catch { /* Private mode */ }
     show(await (joining ? api('/rooms/' + code + '/join', {}) : api('/rooms', {})));
     history.replaceState(null, '', '/?room=' + room.code);
   });
@@ -184,6 +184,7 @@ function lobby() {
   room = null;
   get('game').hidden = true;
   get('lobby').hidden = false;
+  showAccount(account);
 }
 get('back').addEventListener('click', () => {
   if (busy) return;
@@ -191,6 +192,7 @@ get('back').addEventListener('click', () => {
   lobby();
   notice();
   history.replaceState(null, '', '/');
+  run(async () => showAccount(await api('/profile')));
 });
 get('share').addEventListener('click', async () => {
   const url = location.origin + '/?room=' + room.code;
@@ -214,6 +216,7 @@ async function poll() {
       }
     } catch (error) {
       if (room === current && !busy) {
+        if (error.status === 401) account = null;
         if ([401, 403, 404].includes(error.status)) lobby();
         notice(error.status ? error.message : 'กำลังเชื่อมต่อใหม่…');
         pollError = true;
@@ -222,12 +225,38 @@ async function poll() {
   }
   setTimeout(poll, 1250);
 }
+function showAccount(next) {
+  account = next?.name ? next : null;
+  get('account-form').hidden = Boolean(account);
+  get('wallet').hidden = !account;
+  get('entry').hidden = !account;
+  if (!account) return;
+  get('balance').textContent = account.name + ' · ' + account.coins + ' เหรียญ';
+  get('name').value = account.name;
+  try { localStorage.setItem('pok-name', account.name); } catch { /* Private mode */ }
+}
+async function restoreRoom() {
+  const code = get('code').value;
+  if (!account || !code) return;
+  try { show(await api('/rooms/' + code)); }
+  catch (error) { if (error.status !== 403) throw error; }
+}
+get('account-form').addEventListener('submit', event => {
+  event.preventDefault();
+  run(async () => {
+    const path = event.submitter?.value === 'register' ? '/register' : '/login';
+    const next = await api(path, { name: get('name').value, password: get('password').value });
+    get('password').value = '';
+    showAccount(next);
+    await restoreRoom();
+  });
+});
+get('logout').addEventListener('click', () => run(async () => {
+  await api('/logout', {});
+  showAccount(null);
+}));
 run(async () => {
-  const profile = await api('/profile');
-  if (profile.name && !get('name').value) get('name').value = profile.name;
-  if (profile.name && get('code').value) {
-    try { show(await api('/rooms/' + get('code').value)); }
-    catch (error) { if (error.status !== 403) throw error; }
-  }
+  showAccount(await api('/profile'));
+  await restoreRoom();
 });
 poll();

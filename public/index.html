@@ -14,9 +14,19 @@
 <section id="lobby" class="panel">
 <div class="illustration" aria-hidden="true"><div class="card red">Q<span>♥</span></div><div class="card">9<span>♠</span></div></div>
 <h1>ตั้งวงป๊อกเด้ง</h1><p>คนละมือถือ เล่นโต๊ะเดียวกัน</p>
-<form id="entry">
-<label for="name">ชื่อเล่น</label>
-<input id="name" maxlength="48" autocomplete="nickname" placeholder="ใส่ชื่อที่เพื่อนรู้จัก" required>
+<form id="account-form">
+<label for="name">ชื่อบัญชี</label>
+<input id="name" maxlength="48" autocomplete="username" placeholder="ใช้ชื่อเดิมทุกครั้ง" required>
+<label for="password">รหัสผ่าน</label>
+<input id="password" type="password" minlength="8" maxlength="72" autocomplete="current-password" required placeholder="อย่างน้อย 8 ตัวอักษร">
+<button value="login">เข้าสู่ระบบ</button>
+<button class="secondary" value="register">สร้างบัญชีใหม่</button>
+</form>
+<div id="wallet" hidden>
+<p id="balance"></p>
+<button id="logout" class="text" type="button">ออกจากระบบ</button>
+</div>
+<form id="entry" hidden>
 <button value="create">สร้างห้องใหม่</button>
 <div class="divider">หรือเข้าห้องเพื่อน</div>
 <label for="code">รหัสห้อง</label>
@@ -55,7 +65,7 @@
 </div>
 </section>
 <p id="notice" class="notice" role="status" hidden></p>
-<details><summary>กติกาของโต๊ะนี้</summary><p>เล่นได้ 2–20 คนด้วยเหรียญในเกม คนละ 500 เหรียญ เจ้ามือตั้งลิมิตต่อมือและส่งต่อให้คนอื่นได้ ไพ่ A มีค่า 1 ส่วน 10/J/Q/K มีค่า 0 บวกแล้วดูหลักหน่วย</p><p>ไพ่สองใบแรกได้ 8 หรือ 9 คือป๊อกและอยู่ทันที ป๊อกชนะมือปกติ คนที่เหลือเลือกจั่วเพิ่มหนึ่งใบหรืออยู่ เจ้ามือเลือกทีหลัง ผู้เล่นเทียบกับเจ้ามือ แต้มเสมอไม่มีใครเสียเหรียญ</p><p>ไพ่ดอกเดียวกันหรือหน้าเดียวกันทั้งมือได้ 2 เด้งสำหรับสองใบ หรือ 3 เด้งสำหรับสามใบ ผู้ชนะรับเหรียญที่ลงคูณเด้งของตัวเอง ระบบกันยอดแพ้ได้สูงสุด 3 เด้งต่อมือ ไพ่จั่วมีตามจำนวนที่เหลือและกันไว้ให้เจ้ามือหนึ่งใบถ้ายังมีสิทธิ์จั่ว</p></details>
+<details><summary>กติกาของโต๊ะนี้</summary><p>เล่นได้ 2–20 คนด้วยเหรียญในเกม บัญชีใหม่เริ่มที่ 500 เหรียญ ยอดเดียวกันใช้ได้ทุกห้อง เจ้ามือตั้งลิมิตต่อมือและส่งต่อให้คนอื่นได้ ไพ่ A มีค่า 1 ส่วน 10/J/Q/K มีค่า 0 บวกแล้วดูหลักหน่วย</p><p>ไพ่สองใบแรกได้ 8 หรือ 9 คือป๊อกและอยู่ทันที ป๊อกชนะมือปกติ คนที่เหลือเลือกจั่วเพิ่มหนึ่งใบหรืออยู่ เจ้ามือเลือกทีหลัง ผู้เล่นเทียบกับเจ้ามือ แต้มเสมอไม่มีใครเสียเหรียญ</p><p>ไพ่ดอกเดียวกันหรือหน้าเดียวกันทั้งมือได้ 2 เด้งสำหรับสองใบ หรือ 3 เด้งสำหรับสามใบ ผู้ชนะรับเหรียญที่ลงคูณเด้งของตัวเอง ระบบกันยอดแพ้ได้สูงสุด 3 เด้งต่อมือ ไพ่จั่วมีตามจำนวนที่เหลือและกันไว้ให้เจ้ามือหนึ่งใบถ้ายังมีสิทธิ์จั่ว</p></details>
 </main>
 </body>
 </html>

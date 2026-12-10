@@ -1,9 +1,69 @@
 import { createServer } from 'node:http';
-import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { promisify } from 'node:util';
+import { initialize, readState, updateState } from './store.js';
 
 const secret = process.env.SESSION_SECRET || randomBytes(32);
-const rooms = new Map();
+const attempts = new Map();
+const derive = promisify(scrypt);
+const roomLifetime = 12 * 3600_000;
+await initialize();
+
+function publicProfile(account) {
+  return account ? { name: account.name, coins: account.coins } : { name: '' };
+}
+async function authenticate(req, path, data) {
+  const raw = typeof data?.name === 'string' ? data.name.trim().normalize('NFC') : '';
+  const password = data?.password;
+  if (!raw || [...raw].length > 24 || /[\p{Cc}\p{Cf}]/u.test(raw)) fail('ใส่ชื่อผู้เล่น 1–24 ตัวอักษร');
+  if (typeof password !== 'string' || password.length < 8 || password.length > 72) fail('รหัสผ่านต้องมี 8–72 ตัวอักษร');
+  const ip = process.env.RENDER === 'true'
+    ? (req.headers['x-forwarded-for'] || '').split(',').at(-1).trim() || req.socket.remoteAddress
+    : req.socket.remoteAddress;
+  const now = Date.now();
+  for (const [key, value] of attempts) if (value.until <= now) attempts.delete(key);
+  const attempt = attempts.get(ip) || { until: now + 10 * 60_000, count: 0 };
+  if (attempt.count >= 30 || attempts.size > 5000) fail('ลองหลายครั้งเกินไป กรุณารอสักครู่', 429);
+  attempt.count++;
+  attempts.set(ip, attempt);
+
+  const key = 'u:' + raw.toLowerCase();
+  const found = (await readState()).accounts[key];
+  if (path.endsWith('/login')) {
+    const actual = await derive(password, found?.salt || 'missing-account', 64);
+    if (!found || !timingSafeEqual(actual, Buffer.from(found.hash, 'hex'))) fail('ชื่อหรือรหัสผ่านไม่ถูกต้อง', 401);
+    attempt.count--;
+    return found;
+  }
+  if (found) fail('ชื่อนี้มีบัญชีแล้ว ให้กดเข้าสู่ระบบ', 409);
+  const salt = randomBytes(16).toString('hex');
+  const hash = (await derive(password, salt, 64)).toString('hex');
+  return updateState(state => {
+    if (state.accounts[key]) fail('ชื่อนี้มีบัญชีแล้ว ให้กดเข้าสู่ระบบ', 409);
+    return state.accounts[key] = { id: key, name: raw, coins: 500, salt, hash };
+  });
+}
+
+function expireRooms(state) {
+  const cutoff = Date.now() - roomLifetime;
+  for (const [code, room] of Object.entries(state.rooms)) if (room.touched < cutoff) delete state.rooms[code];
+}
+function syncWallets(room, state) {
+  for (const player of room.players) player.coins = state.accounts[player.id].coins;
+}
+function checkFunding(room, state) {
+  const dealer = room.players.find(item => item.id === room.dealer);
+  const players = room.players.filter(item => item !== dealer && item.bet > 0);
+  for (const item of players) {
+    if (item.bet * 3 > item.coins) fail(item.name + ' มีเหรียญไม่พอ ให้ปรับยอดก่อน', 409);
+  }
+  if (players.reduce((total, item) => total + item.bet, 0) * 3 > dealer.coins) fail('เหรียญเจ้ามือค้ำไม่พอ ให้ลดจำนวนเหรียญที่ลง', 409);
+  const seated = new Set([dealer, ...players].map(item => item.id));
+  const active = Object.values(state.rooms).some(other => other !== room && other.phase === 'playing'
+    && other.players.some(item => item.cards.length && seated.has(item.id)));
+  if (active) fail('มีผู้เล่นกำลังเล่นอีกรอบในห้องอื่น ให้จบรอบนั้นก่อน', 409);
+}
 const assets = new Map([
   ['/', 'index.html', 'text/html'], ['/style.css', 'style.css', 'text/css'], ['/app.js', 'app.js', 'text/javascript'],
 ].map(([path, file, type]) => [path, [readFileSync(new URL('./public/' + file, import.meta.url)), type]]));
@@ -15,7 +75,7 @@ function sign(body) {
   return createHmac('sha256', secret).update(body).digest('hex');
 }
 function profile(req) {
-  const match = (req.headers.cookie || '').match(/(?:^|;\s*)pok=([\w-]+)\.([a-f0-9]{64})(?:;|$)/);
+  const match = (req.headers.cookie || '').match(/(?:^|;\s*)pok_session=([\w-]+)\.([a-f0-9]{64})(?:;|$)/);
   if (!match || !timingSafeEqual(Buffer.from(match[2]), Buffer.from(sign(match[1])))) return null;
   return JSON.parse(Buffer.from(match[1], 'base64url'));
 }
@@ -53,7 +113,7 @@ function addPlayer(room, user) {
   if (player) { player.name = user.name; return; }
   if (room.phase === 'playing') fail('กำลังเล่นอยู่ ลองเข้าหลังจบรอบ', 409);
   if (room.players.length >= 20) fail('ห้องเต็มแล้ว', 409);
-  room.players.push({ ...user, coins: 500, bet: 0, cards: [], done: false, change: 0 });
+  room.players.push({ id: user.id, name: user.name, coins: user.coins, bet: 0, cards: [], done: false, change: 0 });
 }
 function view(room, id) {
   return {
@@ -89,7 +149,7 @@ function prepare(room) {
   room.limit = Math.max(1, Math.min(room.limit, Math.floor(dealer.coins / 3)));
   for (const item of room.players) Object.assign(item, { bet: 0, cards: [], done: false, change: 0 });
 }
-function move(room, user, action, data) {
+function move(room, user, action, data, state) {
   if (data?.round !== room.round || data?.phase !== room.phase) fail('สถานะโต๊ะเปลี่ยนแล้ว ลองอีกครั้ง', 409);
   const player = room.players.find(item => item.id === user.id);
   const dealer = room.players.find(item => item.id === room.dealer);
@@ -144,6 +204,7 @@ function move(room, user, action, data) {
       return;
     }
     if (!room.players.some(item => item.bet > 0)) fail('รอให้เพื่อนลงเหรียญอย่างน้อย 1 คน');
+    checkFunding(room, state);
     room.deck = makeDeck();
     room.round++;
     room.phase = 'playing';
@@ -182,50 +243,78 @@ createServer(async (req, res) => {
       return res.end(body);
     }
     if (req.method === 'GET' && path === '/health') return send(res, { ok: true });
-    const user = profile(req);
-    if (path === '/api/profile' && req.method === 'GET') return send(res, { name: user?.name || '' });
-    if (path === '/api/profile' && req.method === 'POST') {
-      const data = await input(req);
-      const name = typeof data?.name === 'string' ? data.name.trim().normalize('NFC') : '';
-      if (!name || [...name].length > 24 || /[\p{Cc}\p{Cf}]/u.test(name)) fail('ใส่ชื่อเล่น 1–24 ตัวอักษร');
-      const body = Buffer.from(JSON.stringify({ id: user?.id || randomBytes(16).toString('hex'), name })).toString('base64url');
-      const secure = process.env.RENDER === 'true';
-      res.setHeader('Set-Cookie', 'pok=' + body + '.' + sign(body) + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000' + (secure ? '; Secure' : ''));
-      return send(res, { name });
+    const session = profile(req);
+    const secure = process.env.RENDER === 'true' ? '; Secure' : '';
+    if (req.method === 'POST' && /^\/api\/(register|login)$/.test(path)) {
+      const account = await authenticate(req, path, await input(req));
+      const body = Buffer.from(JSON.stringify({ id: account.id })).toString('base64url');
+      res.setHeader('Set-Cookie', 'pok_session=' + body + '.' + sign(body) + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000' + secure);
+      return send(res, publicProfile(account));
     }
-    if (!path.startsWith('/api/')) fail('ไม่พบหน้านี้', 404);
-    if (!user) fail('ใส่ชื่อเล่นก่อนเข้าห้อง', 401);
+    if (req.method === 'POST' && path === '/api/logout') {
+      await input(req);
+      res.setHeader('Set-Cookie', 'pok_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + secure);
+      return send(res, { name: '' });
+    }
+    if (path === '/api/profile' && req.method === 'GET') {
+      const account = session && (await readState()).accounts[session.id];
+      return send(res, publicProfile(account));
+    }
+    if (!session) fail('เข้าสู่ระบบก่อนเข้าห้อง', 401);
     if (req.method === 'POST' && path === '/api/rooms') {
       await input(req);
-      if (rooms.size >= 500) fail('ห้องเต็มชั่วคราว ลองใหม่อีกครั้ง', 503);
-      let code;
-      do { code = randomInt(100000, 1000000).toString(); } while (rooms.has(code));
-      const room = { code, round: 0, phase: 'waiting', host: user.id, dealer: user.id, limit: 10, requests: [], players: [], touched: Date.now() };
-      addPlayer(room, user);
-      rooms.set(code, room);
-      return send(res, view(room, user.id), 201);
+      const result = await updateState(state => {
+        expireRooms(state);
+        const user = state.accounts[session.id];
+        if (!user) fail('เข้าสู่ระบบใหม่ก่อนเข้าห้อง', 401);
+        if (Object.keys(state.rooms).length >= 500) fail('ห้องเต็มชั่วคราว ลองใหม่อีกครั้ง', 503);
+        let code;
+        do { code = randomInt(100000, 1000000).toString(); } while (state.rooms[code]);
+        const room = { code, round: 0, phase: 'waiting', host: user.id, dealer: user.id, limit: 10, requests: [], players: [], touched: Date.now() };
+        addPlayer(room, user);
+        state.rooms[code] = room;
+        return view(room, user.id);
+      });
+      return send(res, result, 201);
     }
     const route = path.match(/^\/api\/rooms\/(\d{6})(?:\/(join|draw|stand|start|reset|limit|bet|request|dealer|prepare))?$/);
     if (!route) fail('ไม่พบหน้านี้', 404);
     const [, code, action] = route;
-    let data;
-    if (req.method === 'POST' && action) data = await input(req);
-    else if (req.method !== 'GET' || action) fail('คำสั่งไม่ถูกต้อง', 405);
-    const room = rooms.get(code);
-    if (!room) fail('ไม่พบห้องนี้ ลองเช็กรหัสหรือสร้างห้องใหม่', 404);
-    if (action === 'join') addPlayer(room, user);
-    else {
-      if (!room.players.some(player => player.id === user.id)) fail('กดเข้าห้องก่อน', 403);
-      if (action) move(room, user, action, data);
+    function access(state) {
+      const user = state.accounts[session.id];
+      if (!user) fail('เข้าสู่ระบบใหม่ก่อนเข้าห้อง', 401);
+      const room = state.rooms[code];
+      if (!room || room.touched < Date.now() - roomLifetime) fail('ไม่พบห้องนี้ ลองเช็กรหัสหรือสร้างห้องใหม่', 404);
+      if (action !== 'join' && !room.players.some(player => player.id === user.id)) fail('กดเข้าห้องก่อน', 403);
+      return { user, room };
     }
-    room.touched = Date.now();
-    return send(res, view(room, user.id));
+    if (req.method === 'GET' && !action) {
+      const state = await readState();
+      const { user, room } = access(state);
+      return send(res, view({ ...room, players: room.players.map(player => ({
+        ...player, coins: state.accounts[player.id].coins,
+      })) }, user.id));
+    }
+    if (req.method !== 'POST' || !action) fail('คำสั่งไม่ถูกต้อง', 405);
+    const data = await input(req);
+    const result = await updateState(state => {
+      expireRooms(state);
+      const { user, room } = access(state);
+      syncWallets(room, state);
+      if (action === 'join') addPlayer(room, user);
+      else {
+        const wasResult = room.phase === 'result';
+        move(room, user, action, data, state);
+        if (!wasResult && room.phase === 'result') {
+          for (const player of room.players) state.accounts[player.id].coins = player.coins;
+        }
+      }
+      room.touched = Date.now();
+      return view(room, user.id);
+    });
+    return send(res, result);
   } catch (error) {
     if (!error.status) console.error(error);
     if (!res.destroyed) send(res, { error: error.status ? error.message : 'เซิร์ฟเวอร์ขัดข้อง ลองอีกครั้ง' }, error.status || 500);
   }
 }).listen(Number(process.env.PORT || 3000), '0.0.0.0');
-
-setInterval(() => {
-  for (const [code, room] of rooms) if (Date.now() - room.touched > 12 * 3600_000) rooms.delete(code);
-}, 60_000).unref();
