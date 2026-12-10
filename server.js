@@ -143,7 +143,7 @@ function view(room, id) {
     chat:room.chat, effects:recentEffects(room.code), timeline:room.timeline, options: optionsFor(room,id),
     preselect: preselectionFor(room,id),
     players:room.players.map(player => {
-      const announcedPok = player.viewed === 2 && player.cards.length === 2
+      const announcedPok = player.id!==room.dealer && player.viewed === 2 && player.cards.length === 2
         && hand(player.cards,room.rules.special).pok;
       const visible = player.id === id || room.phase === 'result' || announcedPok;
       return { id:player.id, name:player.name, avatar:player.avatar, coins:player.coins, bet:player.bet,
@@ -161,8 +161,6 @@ function needsCardView(room,player) {
 function finishViewing(room,state) {
   if (room.stage === 'CARD_VIEWING') {
     transition(room,'CHECK_POK');
-    const dealer=room.players.find(player=>player.id===room.dealer);
-    if (hand(dealer.cards,room.rules.special).pok) return settle(room,state);
   }
   advance(room,state);
 }
@@ -318,7 +316,7 @@ function startRound(room,state) {
     item.lastPlayed=room.round;
   }
   const previewDelay=room.rules.animation==='off' ? 50 : room.rules.animation==='fast' ? 2000 : 5000;
-  if (room.rules.squeeze && !dealer.done) advance(room,state);
+  if (room.rules.squeeze) advance(room,state);
   else transition(room,'CARD_VIEWING',room.rules.squeeze ? 0 : previewDelay);
 }
 function move(room,user,action,data,state) {
