@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:net';
+import { setTimeout } from 'node:timers/promises';
+import { test } from 'node:test';
+import WebSocket from 'ws';
+
+async function testServer() {
+  const directory = await mkdtemp(join(tmpdir(), 'pokdeng-'));
+  const listener = createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const { port } = listener.address();
+  await new Promise(resolve => listener.close(resolve));
+  const env = { ...process.env, PORT: String(port), SESSION_SECRET: 'integration-only', POK_DATA_FILE: join(directory,'state.json'), DATABASE_URL:'', RENDER:'' };
+  const base = 'http://127.0.0.1:' + port;
+  let child;
+  async function start() {
+    child=spawn(process.execPath,['server.js'],{env,stdio:'ignore'});
+    for (let n=0;n<40;n++){
+      try{ if((await fetch(base+'/health')).ok) return; }catch{}
+      await setTimeout(100);
+    }
+    throw new Error('Test server did not start');
+  }
+  async function stop(){
+    if(child?.exitCode===null) { child.kill(); await once(child,'exit'); }
+  }
+  await start();
+  return { base, async restart(){await stop();await start();}, async close(){await stop();await rm(directory,{recursive:true,force:true});} };
+}
+test('online room, private cards, timed turns, 17 active seats, idempotency and durable wallet', { timeout:45000 }, async()=>{
+  const server=await testServer();
+  async function req(endpoint,cookie,body,status=200){
+    const headers=cookie?{Cookie:cookie}:{};
+    if(body!==undefined) headers['Content-Type']='application/json';
+    const response=await fetch(server.base+endpoint,{headers,...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})});
+    const data=await response.json();
+    assert.equal(response.status,status,endpoint+' '+JSON.stringify(data));
+    return {data,cookie:response.headers.get('set-cookie')?.split(';')[0]};
+  }
+  let ws;
+  try{
+    const names=Array.from({length:21},(_,n)=>({name:'Player '+n,password:'test-only-password'}));
+    const users=[];
+    for(const name of names) users.push((await req('/api/register',null,name)).cookie);
+    await req('/api/register',null,names[0],409);
+    await req('/api/login',null,{...names[0],password:'wrong-password'},401);
+    let state=(await req('/api/rooms',users[0],{password:'invite',rules:{seconds:5,animation:'off'}},201)).data;
+    const path='/api/rooms/'+state.code;
+    const status=async(i=0)=>(await req(path,users[i])).data;
+    const change=async(i,action,data={},expected=200)=>{
+      const result=await req(path+'/'+action,users[i],{roundId:state.roundId,version:state.version,actionId:randomUUID(),...data},expected);
+      if(expected===200) state=result.data;
+      return result.data;
+    };
+    await req(path,users[20],undefined,403);
+    await change(1,'join',{password:'wrong'},403);
+    for(let i=1;i<20;i++) await change(i,'join',{password:'invite'});
+    await change(20,'join',{password:'invite'},409);
+    ws=new WebSocket(server.base.replace('http','ws')+'/live/'+state.code,{headers:{Cookie:users[0],Origin:server.base}});
+    await once(ws,'open');
+    const message=once(ws,'message');
+    const actionId=randomUUID();
+    await change(0,'chat',{text:'hello',actionId});
+    const [frame]=await message;
+    assert.equal(typeof JSON.parse(frame).version,'number');
+    await change(0,'chat',{text:'another',actionId});
+    assert.equal(state.chat.length,1);
+    await change(0,'settings',{rules:{...state.rules,seconds:5,animation:'off',mode:'practice'}});
+    for(let i=1;i<20;i++) await change(i,'bet',{amount:1});
+    await change(0,'start');
+    assert.equal(state.players.filter(p=>p.active).length,17);
+    assert.equal(state.remaining,18);
+    assert(state.players.slice(1).every(player=>player.cards.every(card=>card===null)));
+    const guest=await status(1);
+    assert(guest.players[0].cards.every(card=>card===null));
+    const own=guest.players[1].cards;
+    await setTimeout(900);
+    state=await status();
+    if(state.phase==='playing'){
+      const notTurn=state.players.findIndex(p=>p.active && p.id!==state.turn);
+      await change(notTurn,'draw',{},409);
+      await change(0,'pause');
+      assert.equal(state.stage,'PAUSED');
+      await change(0,'pause');
+      assert.equal(state.phase,'playing');
+    }
+    while(state.phase==='playing'){
+      const current=state.players.findIndex(p=>p.id===state.turn);
+      if(current<0) { await setTimeout(900); state=await status(); continue; }
+      const personal=await status(current);
+      if(personal.options.draw) await change(current,'draw');
+      else await change(current,'stand');
+    }
+    const dealt=state.players.flatMap(p=>p.cards);
+    assert.equal(dealt.length+state.remaining,52);
+    assert.equal(new Set(dealt.map(card=>card.id)).size,dealt.length);
+    assert.deepEqual(state.players[1].cards.slice(0,2),own);
+    assert(state.players.every(p=>p.coins===500));
+    await change(0,'prepare');
+    await change(0,'settings',{rules:{...state.rules,mode:'normal',seats:20,active:2}});
+    for(let attempt=0;attempt<12;attempt++){
+      if(state.phase==='result') await change(0,'prepare');
+      await change(1,'bet',{amount:7});
+      await change(0,'start');
+      await setTimeout(850);
+      state=await status();
+      while(state.phase==='playing'){
+        const index=state.players.findIndex(p=>p.id===state.turn);
+        if(index<0){await setTimeout(750);state=await status();continue;}
+        await change(index,'stand');
+      }
+      if(state.players[0].coins!==500) break;
+    }
+    const balance=state.players[0].coins;
+    assert.notEqual(balance,500);
+    assert.equal(state.players.reduce((sum,p)=>sum+p.coins,0),10000);
+    const newRoom=(await req('/api/rooms',users[0],{},201)).data;
+    assert.equal(newRoom.players[0].coins,balance);
+    ws.close();
+    await server.restart();
+    const login=await req('/api/login',null,names[0]);
+    assert.equal(login.data.coins,balance);
+    assert.equal((await req('/api/profile',users[0])).data.name,'');
+    const history=(await req('/api/history',login.cookie)).data.history;
+    assert.equal(history[0].coins,balance);
+    assert.equal(new Set(history.map(row=>row.roundId)).size,history.length);
+    assert.equal((await fetch(server.base+path+'/qr',{headers:{Cookie:login.cookie}})).headers.get('content-type'),'image/png');
+  }finally{ws?.terminate();await server.close();}
+});

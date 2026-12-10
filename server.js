@@ -1,3 +1,7 @@
+import QRCode from 'qrcode';
+import bcrypt from 'bcryptjs';
+import { WebSocketServer } from 'ws';
+import { makeDeck, hand, compare, rulesFrom, points, drawAllowed, mustDraw } from './game.js';
 import { createServer } from 'node:http';
 import { createHmac, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -11,13 +15,13 @@ const roomLifetime = 12 * 3600_000;
 await initialize();
 
 function publicProfile(account) {
-  return account ? { name: account.name, coins: account.coins } : { name: '' };
+  return account ? { name:account.name, display:account.display||account.name, avatar:account.avatar||'♠', coins:account.coins } : { name: '' };
 }
 async function authenticate(req, path, data) {
   const raw = typeof data?.name === 'string' ? data.name.trim().normalize('NFC') : '';
   const password = data?.password;
   if (!raw || [...raw].length > 24 || /[\p{Cc}\p{Cf}]/u.test(raw)) fail('ใส่ชื่อผู้เล่น 1–24 ตัวอักษร');
-  if (typeof password !== 'string' || password.length < 8 || password.length > 72) fail('รหัสผ่านต้องมี 8–72 ตัวอักษร');
+  if (typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password) > 72) fail('รหัสผ่านต้องมี 8–72 ตัวอักษร');
   const ip = process.env.RENDER === 'true'
     ? (req.headers['x-forwarded-for'] || '').split(',').at(-1).trim() || req.socket.remoteAddress
     : req.socket.remoteAddress;
@@ -31,17 +35,27 @@ async function authenticate(req, path, data) {
   const key = 'u:' + raw.toLowerCase();
   const found = (await readState()).accounts[key];
   if (path.endsWith('/login')) {
-    const actual = await derive(password, found?.salt || 'missing-account', 64);
-    if (!found || !timingSafeEqual(actual, Buffer.from(found.hash, 'hex'))) fail('ชื่อหรือรหัสผ่านไม่ถูกต้อง', 401);
+    const valid = found?.bcrypt
+      ? await bcrypt.compare(password, found.bcrypt)
+      : timingSafeEqual(await derive(password, found?.salt || 'missing-account', 64), Buffer.from(found?.hash || '00'.repeat(64), 'hex'));
+    if (!found || !valid) fail('ชื่อหรือรหัสผ่านไม่ถูกต้อง', 401);
     attempt.count--;
-    return found;
+    const upgraded = found.bcrypt || await bcrypt.hash(password, 11);
+    return updateState(state => {
+      const account = state.accounts[key];
+      if ((account.bcrypt || account.hash) !== (found.bcrypt || found.hash)) fail('ลองเข้าสู่ระบบอีกครั้ง', 409);
+      account.bcrypt = upgraded;
+      delete account.salt;
+      delete account.hash;
+      account.session = randomBytes(24).toString('hex');
+      return account;
+    });
   }
   if (found) fail('ชื่อนี้มีบัญชีแล้ว ให้กดเข้าสู่ระบบ', 409);
-  const salt = randomBytes(16).toString('hex');
-  const hash = (await derive(password, salt, 64)).toString('hex');
+  const passwordHash = await bcrypt.hash(password, 11);
   return updateState(state => {
     if (state.accounts[key]) fail('ชื่อนี้มีบัญชีแล้ว ให้กดเข้าสู่ระบบ', 409);
-    return state.accounts[key] = { id: key, name: raw, coins: 500, salt, hash };
+    return state.accounts[key] = { id: key, name: raw, coins: 500, bcrypt: passwordHash, session: randomBytes(24).toString('hex') };
   });
 }
 
@@ -50,19 +64,7 @@ function expireRooms(state) {
   for (const [code, room] of Object.entries(state.rooms)) if (room.touched < cutoff) delete state.rooms[code];
 }
 function syncWallets(room, state) {
-  for (const player of room.players) player.coins = state.accounts[player.id].coins;
-}
-function checkFunding(room, state) {
-  const dealer = room.players.find(item => item.id === room.dealer);
-  const players = room.players.filter(item => item !== dealer && item.bet > 0);
-  for (const item of players) {
-    if (item.bet * 3 > item.coins) fail(item.name + ' มีเหรียญไม่พอ ให้ปรับยอดก่อน', 409);
-  }
-  if (players.reduce((total, item) => total + item.bet, 0) * 3 > dealer.coins) fail('เหรียญเจ้ามือค้ำไม่พอ ให้ลดจำนวนเหรียญที่ลง', 409);
-  const seated = new Set([dealer, ...players].map(item => item.id));
-  const active = Object.values(state.rooms).some(other => other !== room && other.phase === 'playing'
-    && other.players.some(item => item.cards.length && seated.has(item.id)));
-  if (active) fail('มีผู้เล่นกำลังเล่นอีกรอบในห้องอื่น ให้จบรอบนั้นก่อน', 409);
+  for (const player of room.players) if (!player.ai) player.coins = state.accounts[player.id].coins;
 }
 const assets = new Map([
   ['/', 'index.html', 'text/html'], ['/style.css', 'style.css', 'text/css'], ['/app.js', 'app.js', 'text/javascript'],
@@ -93,147 +95,292 @@ async function input(req) {
   try { return JSON.parse(body); } catch { fail('ข้อมูลไม่ถูกต้อง'); }
 }
 
-function makeDeck() {
-  const cards = [...'SHDC'].flatMap(suit => Array.from({ length: 13 }, (_, index) => ({ suit, rank: index + 1 })));
-  for (let index = cards.length - 1; index > 0; index--) {
-    const other = randomInt(index + 1);
-    [cards[index], cards[other]] = [cards[other], cards[index]];
-  }
-  return cards;
+function normalize(room) {
+  room.rules ||= rulesFrom(room.phase === 'playing' ? { special: false, turnMode: 'parallel' } : {});
+  room.version ??= 0;
+  room.stage ||= room.phase === 'playing' ? 'PLAYER_TURN' : room.phase === 'result' ? 'ROUND_END' : 'WAITING';
+  room.roundId ||= room.code + '-' + room.round;
+  room.actions ||= {};
+  room.chat ||= [];
+  room.timeline ||= [];
+  room.dealerRounds ??= 0;
+  return room;
 }
-function hand(cards) {
-  const points = cards.reduce((total, card) => total + (card.rank >= 10 ? 0 : card.rank), 0) % 10;
-  const pok = cards.length === 2 && points >= 8;
-  const sameSuit = cards.every(card => card.suit === cards[0].suit);
-  const sameRank = cards.every(card => card.rank === cards[0].rank);
-  return { points, pok, multiplier: sameSuit || sameRank ? cards.length : 1 };
+function transition(room, stage, ms = 0) {
+  room.stage = stage;
+  room.deadline = ms ? Date.now() + ms : null;
+  room.timeline.push({ stage, at: Date.now() });
+  room.timeline = room.timeline.slice(-24);
 }
 function addPlayer(room, user) {
   const player = room.players.find(item => item.id === user.id);
-  if (player) { player.name = user.name; return; }
-  if (room.phase === 'playing') fail('กำลังเล่นอยู่ ลองเข้าหลังจบรอบ', 409);
-  if (room.players.length >= 20) fail('ห้องเต็มแล้ว', 409);
-  room.players.push({ id: user.id, name: user.name, coins: user.coins, bet: 0, cards: [], done: false, change: 0 });
+  if (player) { player.lastSeen = Date.now(); return; }
+  if (room.players.length >= room.rules.seats) fail('ห้องเต็มแล้ว', 409);
+  if (room.phase === 'playing' && !room.rules.spectators) fail('โต๊ะนี้ไม่รับผู้ชมระหว่างรอบ', 409);
+  room.players.push({ id: user.id, name: user.display || user.name, avatar: user.avatar || '♠', coins: user.coins, bet: 0, cards: [], done: room.phase === 'playing', ready:false, lastSeen:Date.now(), change: 0 });
 }
 function view(room, id) {
+  normalize(room);
   return {
-    code: room.code, round: room.round, phase: room.phase, limit: room.limit, requests: room.requests, remaining: room.deck?.length || 0, me: id, host: room.host, dealer: room.dealer,
-    players: room.players.map(player => {
+    code: room.code, round: room.round, roundId:room.roundId, version:room.version, stage:room.stage, deadline:room.deadline,
+    now:Date.now(), turn:room.turn, rules:room.rules, phase: room.phase, limit: room.limit, requests: room.requests,
+    remaining: room.deck?.length || 0, me:id, host:room.host, dealer:room.dealer, paused:Boolean(room.paused), practiceAI:Boolean(room.ai),
+    chat:room.chat, timeline:room.timeline, options: optionsFor(room,id),
+    players:room.players.map(player => {
       const visible = player.id === id || room.phase === 'result';
-      return { id: player.id, name: player.name, coins: player.coins, bet: player.bet, done: player.done,
-        cards: visible ? player.cards : player.cards.map(() => null),
-        hand: visible && player.cards.length ? hand(player.cards) : null,
-        change: room.phase === 'result' ? player.change : null };
+      return { id:player.id, name:player.name, avatar:player.avatar, coins:player.coins, bet:player.bet,
+        ready:Boolean(player.ready), online:player.ai || online(player.id), active:player.cards.length > 0, cards:visible ? player.cards : player.cards.map(() => null),
+        hand:visible && player.cards.length ? hand(player.cards,room.rules.special) : null,
+        change:room.phase === 'result' ? player.change : null, outcome:room.phase === 'result' ? player.outcome : null };
     }),
   };
 }
-function finishIfReady(room) {
-  if (room.players.some(player => !player.done)) return;
+function optionsFor(room, id) {
+  const player=room.players.find(item=>item.id===id);
+  if (!player || player.done || room.paused || room.phase!=='playing' || !player.cards.length) return {};
+  const allowed = room.stage === 'DEALER_TURN' ? id === room.dealer
+    : room.stage === 'PLAYER_TURN' && id !== room.dealer && (room.rules.turnMode === 'parallel' || room.turn === id);
+  return allowed ? { draw:drawAllowed(player.cards,room.rules) && room.deck.length>0, stand:!mustDraw(player.cards,room.rules) } : {};
+}
+function settle(room,state) {
+  transition(room,'REVEAL');
+  transition(room,'SETTLEMENT');
   const dealer = room.players.find(player => player.id === room.dealer);
-  const house = hand(dealer.cards);
+  const house = hand(dealer.cards,room.rules.special);
   for (const player of room.players) {
-    if (player === dealer || !player.bet) continue;
-    const own = hand(player.cards);
-    const comparison = Number(own.pok) - Number(house.pok) || own.points - house.points;
-    player.change = player.bet * (comparison > 0 ? own.multiplier : comparison < 0 ? -house.multiplier : 0);
-    player.coins += player.change;
+    if (player === dealer || !player.cards.length) continue;
+    const own = hand(player.cards,room.rules.special);
+    const comparison = compare(own,house,room.rules.tie);
+    player.outcome = comparison > 0 ? 'win' : comparison < 0 ? 'lose' : 'tie';
+    const difference = player.bet * (comparison > 0 ? own.multiplier : comparison < 0 ? -house.multiplier : 0);
+    player.change = room.rules.mode === 'practice' ? 0 : difference;
     dealer.change -= player.change;
   }
-  dealer.coins += dealer.change;
-  room.phase = 'result';
-}
-function prepare(room) {
-  const dealer = room.players.find(item => item.id === room.dealer);
-  room.phase = 'waiting';
-  room.deck = [];
-  room.limit = Math.max(1, Math.min(room.limit, Math.floor(dealer.coins / 3)));
-  for (const item of room.players) Object.assign(item, { bet: 0, cards: [], done: false, change: 0 });
-}
-function move(room, user, action, data, state) {
-  if (data?.round !== room.round || data?.phase !== room.phase) fail('สถานะโต๊ะเปลี่ยนแล้ว ลองอีกครั้ง', 409);
-  const player = room.players.find(item => item.id === user.id);
-  const dealer = room.players.find(item => item.id === room.dealer);
-  if (action === 'reset') {
-    if (room.host !== user.id && room.dealer !== user.id) fail('เฉพาะเจ้าของห้องหรือเจ้ามือ', 403);
-    if (room.phase !== 'playing') fail('ไม่มีรอบให้ยกเลิก', 409);
-    prepare(room);
-    return;
+  dealer.outcome = room.players.every(player => player === dealer || !player.cards.length || player.outcome === 'tie') ? 'tie'
+    : dealer.change > 0 ? 'win' : dealer.change < 0 ? 'lose' : 'tie';
+  for (const player of room.players.filter(item=>item.cards.length && !item.ai)) {
+    const account=state.accounts[player.id];
+    account.coins+=player.change;
+    player.coins=account.coins;
+    account.history ||= [];
+    account.history.unshift({ roundId:room.roundId, code:room.code, at:Date.now(), hand:hand(player.cards,room.rules.special),
+      cards:player.cards, choice:player.choice, dealer:player===dealer, change:player.change, coins:account.coins, outcome:player.outcome, reason:'settlement' });
+    account.history=account.history.slice(0,250);
   }
-  if (['limit', 'bet', 'request', 'dealer', 'prepare', 'start'].includes(action)) {
-    if (room.phase === 'playing') fail('รอให้จบรอบก่อน', 409);
-    if (action === 'request') {
-      if (player === dealer) fail('คุณเป็นเจ้ามืออยู่แล้ว');
-      if (room.requests.includes(user.id)) room.requests = room.requests.filter(id => id !== user.id);
-      else room.requests.push(user.id);
-      return;
+  room.phase='result';
+  transition(room,'ROUND_END');
+}
+function advance(room,state) {
+  const pending=room.players.filter(player=>player.id!==room.dealer && !player.done && player.cards.length);
+  const dealer=room.players.find(player=>player.id===room.dealer);
+  room.turn=null;
+  if (pending.length) {
+    room.turn=room.rules.turnMode==='parallel' ? null : pending[0].id;
+    transition(room,'PLAYER_TURN',room.rules.seconds*1000);
+  } else if (!dealer.done) {
+    room.turn=dealer.id;
+    transition(room,'DEALER_TURN',dealer.ai ? 650 : room.rules.seconds*1000);
+  } else settle(room,state);
+}
+function finishChoice(room,state,player,choice) {
+  player.choice=choice;
+  player.done=true;
+  if (room.stage==='PLAYER_TURN' && room.rules.turnMode==='parallel') {
+    const others=room.players.filter(item=>item.id!==room.dealer && item.cards.length);
+    if (others.some(item=>!item.done)) return;
+    for (const item of others) if (item.choice==='draw') item.cards.push(room.deck.pop());
+  } else if (choice==='draw') player.cards.push(room.deck.pop());
+  advance(room,state);
+}
+function tick(room,state) {
+  if (room.paused || !room.deadline || room.deadline>Date.now()) return false;
+  if (room.stage==='CARD_VIEWING') {
+    transition(room,'CHECK_POK');
+    const dealer=room.players.find(player=>player.id===room.dealer);
+    if (hand(dealer.cards,room.rules.special).pok) settle(room,state);
+    else advance(room,state);
+  } else {
+    const pending=room.players.filter(player=>!player.done && player.cards.length
+      && (room.turn ? player.id===room.turn : player.id!==room.dealer));
+    for (const player of pending) finishChoice(room,state,player,(mustDraw(player.cards,room.rules) || (player.ai && points(player.cards)<5 && drawAllowed(player.cards,room.rules))) ? 'draw' : 'stand');
+  }
+  room.version++;
+  room.touched=Date.now();
+  return true;
+}
+function setDealer(room, id) {
+  room.dealer=id;
+  room.dealerRounds=0;
+  room.requests=room.requests.filter(item=>item!==id);
+}
+function prepare(room, rotate = true) {
+  transition(room,'NEXT_ROUND');
+  const eligible=room.players.filter(item=>item.coins >= (room.rules.special ? 5 : 3) || room.rules.mode==='practice');
+  if (rotate && room.dealerRounds>=room.rules.tenure && eligible.length>1) {
+    transition(room,'DEALER_SELECTION');
+    const current=eligible.findIndex(item=>item.id===room.dealer);
+    const others=eligible.filter(item=>item.id!==room.dealer);
+    const next= room.rules.dealerMode==='rotate' ? eligible[(current+1)%eligible.length]
+      : room.rules.dealerMode==='random' ? others[randomInt(others.length)]
+      : room.rules.dealerMode==='queue' ? others.find(item=>item.id===room.requests[0]) : null;
+    if (next) setDealer(room,next.id);
+  }
+  const dealer=room.players.find(item=>item.id===room.dealer);
+  room.phase='waiting';
+  room.paused=false;
+  room.deck=[];
+  room.turn=null;
+  room.limit=room.rules.mode==='practice' ? room.limit : Math.max(1,Math.min(room.limit,Math.floor(dealer.coins/(room.rules.special ? 5 : 3))));
+  for (const item of room.players) Object.assign(item,{bet:0,cards:[],done:false,change:0,choice:null,outcome:null});
+  transition(room,'BETTING');
+}
+function startRound(room,state) {
+  const dealer=room.players.find(item=>item.id===room.dealer);
+  const possible=room.players.filter(item=>item!==dealer && item.bet>0)
+    .sort((a,b)=>(a.lastPlayed||0)-(b.lastPlayed||0));
+  const selected=possible.slice(0,room.rules.active-1);
+  if (!selected.length) fail('รอเพื่อนลงเหรียญหรือเข้าคิวอย่างน้อย 1 คน');
+  const seated=new Set([dealer,...selected].map(item=>item.id));
+  const risk=room.rules.special ? 5 : 3;
+  if (room.rules.mode!=='practice') {
+    if (selected.some(item=>item.bet*risk>item.coins)) fail('ผู้เล่นมีเหรียญไม่พอ ให้ปรับยอดก่อน',409);
+    if (selected.reduce((total,item)=>total+item.bet,0)*risk>dealer.coins) fail('เหรียญเจ้ามือค้ำไม่พอ',409);
+  }
+  const active=Object.values(state.rooms).some(other=>other!==room && other.phase==='playing'
+    && other.players.some(item=>item.cards.length && seated.has(item.id)));
+  if (active) fail('มีผู้เล่นกำลังเล่นในอีกห้อง',409);
+  room.round++;
+  room.roundId=randomBytes(12).toString('hex');
+  room.dealerRounds=(room.dealerRounds||0)+1;
+  room.phase='playing';
+  room.actions={};
+  transition(room,'BET_LOCKED');
+  transition(room,'SHUFFLING');
+  room.deck=makeDeck();
+  const seats=room.players.filter(item=>seated.has(item.id));
+  for (const item of room.players) Object.assign(item,{cards:[],done:!seated.has(item.id),change:0,choice:null,outcome:null});
+  transition(room,'DEALING');
+  for (let pass=0;pass<2;pass++) for (const item of seats) item.cards.push(room.deck.pop());
+  for (const item of seats) {
+    item.done=hand(item.cards,room.rules.special).pok;
+    item.lastPlayed=room.round;
+  }
+  transition(room,'CARD_VIEWING',room.rules.animation==='off' ? 50 : room.rules.animation==='fast' ? 500 : 1100);
+}
+function move(room,user,action,data,state) {
+  const player=room.players.find(item=>item.id===user.id);
+  const dealer=room.players.find(item=>item.id===room.dealer);
+  const host=room.host===user.id;
+  if (typeof data?.actionId!=='string' || !/^[a-zA-Z0-9-]{12,64}$/.test(data.actionId)) fail('รหัสคำสั่งไม่ถูกต้อง');
+  if (room.actions[data.actionId]?.user === user.id) return;
+  if (data.roundId!==room.roundId || data.version!==room.version) {
+    if (!(room.rules.turnMode==='parallel' && ['draw','stand'].includes(action) && data.roundId===room.roundId && room.stage==='PLAYER_TURN')) fail('สถานะโต๊ะเปลี่ยนแล้ว ลองอีกครั้ง',409);
+  }
+  const risk=room.rules.special ? 5 : 3;
+  if (action==='chat') {
+    if (!room.rules.chat) fail('โต๊ะนี้ปิดแชต',403);
+    if (player.lastMessage && Date.now()-player.lastMessage<1000) fail('รอสักครู่ก่อนส่งข้อความอีกครั้ง',429);
+    const text=typeof data.text==='string' ? data.text.trim().slice(0,250) : '';
+    if (!text) fail('พิมพ์ข้อความก่อนส่ง');
+    room.chat.push({id:data.actionId, sender:player.name, user:player.id, text, at:Date.now()});
+    room.chat=room.chat.slice(-75);
+    player.lastMessage=Date.now();
+  } else if (action==='pause') {
+    if (!host && player!==dealer) fail('เฉพาะเจ้าของห้องหรือเจ้ามือ',403);
+    if (room.paused) {
+      const resume=room.paused;
+      room.paused=null;
+      transition(room,resume.stage,resume.remaining);
+    } else {
+      room.paused={stage:room.stage,remaining:room.deadline ? Math.max(1,room.deadline-Date.now()) : 0};
+      transition(room,'PAUSED');
     }
-    if (action === 'dealer') {
-      if (room.host !== user.id && dealer !== player) fail('เฉพาะเจ้าของห้องหรือเจ้ามือ', 403);
-      const next = room.players.find(item => item.id === data?.playerId);
+  } else if (action==='reset') {
+    if ((!host && player!==dealer) || room.phase!=='playing') fail('ยกเลิกรอบไม่ได้',403);
+    prepare(room,false);
+  } else if (room.paused) fail('พักเกมอยู่',409);
+  else if (action==='draw' || action==='stand') {
+    if ((room.deadline && room.deadline<=Date.now()) || !optionsFor(room,user.id)[action]) fail('ตอนนี้ใช้คำสั่งนี้ไม่ได้',409);
+    finishChoice(room,state,player,action);
+  } else {
+    if (room.phase==='playing') fail('รอให้จบรอบก่อน',409);
+    if (action==='settings') {
+      if (!host) fail('เฉพาะเจ้าของห้อง',403);
+      if (room.players.length>data.rules?.seats) fail('จำนวนที่นั่งน้อยกว่าสมาชิก');
+      room.rules=rulesFrom(room.ai ? {...data.rules,mode:'practice',dealerMode:'fixed'} : data.rules);
+      prepare(room,false);
+    } else if (action==='request') {
+      if(room.ai) fail('โต๊ะฝึกมีเจ้ามือ AI อยู่แล้ว');
+      if (player===dealer) fail('คุณเป็นเจ้ามืออยู่แล้ว');
+      room.requests=room.requests.includes(user.id) ? room.requests.filter(id=>id!==user.id) : [...room.requests,user.id];
+    } else if (action==='dealer' || action==='host' || action==='kick') {
+      if (!host && (action!=='dealer' || dealer!==player)) fail('ไม่มีสิทธิ์เปลี่ยนโต๊ะ',403);
+      const next=room.players.find(item=>item.id===data.playerId);
       if (!next) fail('ไม่พบผู้เล่น');
-      if (next.coins < 3) fail('เจ้ามือต้องมีอย่างน้อย 3 เหรียญ');
-      room.dealer = next.id;
-      room.requests = room.requests.filter(id => id !== next.id);
-      prepare(room);
-      return;
-    }
-    if (action === 'bet') {
-      if (room.phase !== 'waiting' || player === dealer) fail('ยังลงเหรียญไม่ได้', 409);
-      const amount = data?.amount;
-      if (!Number.isSafeInteger(amount) || amount < 0 || amount > room.limit) fail('เกินลิมิตต่อมือ');
-      if (amount * 3 > player.coins) fail('เหรียญไม่พอเผื่อ 3 เด้ง');
-      const otherBets = room.players.reduce((total, item) => total + (item === player ? 0 : item.bet), 0);
-      if ((otherBets + amount) * 3 > dealer.coins) fail('เหรียญเจ้ามือค้ำไม่พอ ลองลดจำนวน');
-      player.bet = amount;
-      return;
-    }
-    if (player !== dealer) fail('เฉพาะเจ้ามือ', 403);
-    if (action === 'prepare') {
-      if (room.phase !== 'result') fail('โต๊ะกำลังรอแจกไพ่', 409);
-      prepare(room);
-      return;
-    }
-    if (room.phase !== 'waiting') fail('เปิดรับเหรียญรอบใหม่ก่อน', 409);
-    if (action === 'limit') {
-      const amount = data?.amount;
-      if (!Number.isSafeInteger(amount) || amount < 1 || amount > Math.floor(dealer.coins / 3)) {
-        fail('ลิมิตต้องอยู่ระหว่าง 1 ถึง ' + Math.floor(dealer.coins / 3) + ' เหรียญ');
+      if (action==='dealer') {
+        if(room.ai) fail('โต๊ะฝึกมีเจ้ามือ AI อยู่แล้ว');
+        if (next.coins<risk && room.rules.mode!=='practice') fail('ผู้เล่นมีเหรียญไม่พอเป็นเจ้ามือ');
+        setDealer(room,next.id);
+        prepare(room,false);
+      } else if (action==='host') room.host=next.id;
+      else {
+        if (next.id===room.host || next.id===room.dealer) fail('ส่งต่อเจ้ามือหรือเจ้าของห้องก่อน');
+        room.players=room.players.filter(item=>item!==next);
+        room.requests=room.requests.filter(id=>id!==next.id);
       }
-      if (room.players.some(item => item.bet > amount)) fail('มีผู้เล่นลงเกินลิมิตใหม่นี้ ให้ปรับยอดก่อน');
-      room.limit = amount;
-      return;
-    }
-    if (!room.players.some(item => item.bet > 0)) fail('รอให้เพื่อนลงเหรียญอย่างน้อย 1 คน');
-    checkFunding(room, state);
-    room.deck = makeDeck();
-    room.round++;
-    room.phase = 'playing';
-    for (const item of room.players) {
-      if (item === dealer || item.bet > 0) {
-        item.cards = [room.deck.pop(), room.deck.pop()];
-        item.done = hand(item.cards).pok;
-      } else {
-        item.cards = [];
-        item.done = true;
+    } else if (action==='ready') {
+      player.ready=!player.ready;
+      transition(room,player.ready?'READY':'BETTING');
+    } else if (action==='bet') {
+      if (room.phase!=='waiting' || player===dealer) fail('ยังลงเหรียญไม่ได้',409);
+      const amount=data.amount;
+      if (!Number.isSafeInteger(amount) || amount<0 || amount>room.limit) fail('เกินลิมิตต่อมือ');
+      if (room.rules.mode!=='practice' && amount*risk>player.coins) fail('เหรียญไม่พอเผื่อจำนวนเด้ง');
+      player.bet=amount;
+      player.ready=amount>0;
+      transition(room,'BETTING');
+      if (room.rules.autoStart && room.players.length>1 && room.players.filter(item=>item!==dealer).every(item=>item.ready)) startRound(room,state);
+    } else {
+      if (player!==dealer && !(host && (action==='start' || (room.ai && action==='prepare')))) fail('เฉพาะเจ้ามือ',403);
+      if (action==='prepare') {
+        if (room.phase!=='result') fail('โต๊ะกำลังรอแจกไพ่',409);
+        prepare(room);
+      } else if (action==='limit') {
+        if (room.phase!=='waiting') fail('เปิดรับเหรียญรอบใหม่ก่อน',409);
+        const amount=data.amount;
+        const cap=room.rules.mode==='practice' ? 10000 : Math.floor(dealer.coins/risk);
+        if (!Number.isSafeInteger(amount) || amount<1 || amount>cap) fail('ลิมิตต้องอยู่ระหว่าง 1 ถึง '+cap+' เหรียญ');
+        if (room.players.some(item=>item.bet>amount)) fail('ให้ผู้เล่นปรับยอดก่อนลดลิมิต');
+        room.limit=amount;
+      } else if (action==='start') {
+        if (room.phase!=='waiting') fail('เปิดรับเหรียญรอบใหม่ก่อน',409);
+        startRound(room,state);
       }
-      item.change = 0;
     }
-    finishIfReady(room);
-    return;
   }
-  if (room.phase !== 'playing' || player.done) fail('เลือกไปแล้วหรือจบรอบแล้ว', 409);
-  if (player === dealer && room.players.some(item => item !== player && !item.done)) fail('รอผู้เล่นคนอื่นก่อน', 409);
-  const reserve = player !== dealer && !dealer.done ? 1 : 0;
-  if (action === 'draw') {
-    if (room.deck.length <= reserve) fail('ไพ่จั่วหมดแล้ว ให้กดอยู่', 409);
-    player.cards.push(room.deck.pop());
-  }
-  player.done = true;
-  finishIfReady(room);
+  room.actions[data.actionId]={user:user.id,type:action,at:Date.now()};
+  const ids=Object.keys(room.actions);
+  if (ids.length>256) delete room.actions[ids[0]];
+  room.version++;
 }
-
-createServer(async (req, res) => {
+function currentAccount(state,session) {
+  const account=session && state.accounts[session.id];
+  return account?.session && account.session===session.token ? account : null;
+}
+const connections=new Map();
+function online(id) {
+  return [...connections.values()].some(client=>client.user===id && client.socket.readyState===1);
+}
+const due=new Map(Object.values((await readState()).rooms).filter(room=>room.deadline).map(room=>[room.code,room.deadline]));
+function notify(code,version,deadline) {
+  if (deadline) due.set(code,deadline); else due.delete(code);
+  for (const client of connections.values()) if (client.code===code && client.socket.readyState===1) {
+    client.socket.send(JSON.stringify({version}));
+  }
+}
+const server = createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy','same-origin');
   res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   const path = (req.url || '').split('?')[0];
   try {
@@ -247,52 +394,125 @@ createServer(async (req, res) => {
     const secure = process.env.RENDER === 'true' ? '; Secure' : '';
     if (req.method === 'POST' && /^\/api\/(register|login)$/.test(path)) {
       const account = await authenticate(req, path, await input(req));
-      const body = Buffer.from(JSON.stringify({ id: account.id })).toString('base64url');
+      const body = Buffer.from(JSON.stringify({ id: account.id, token:account.session })).toString('base64url');
       res.setHeader('Set-Cookie', 'pok_session=' + body + '.' + sign(body) + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000' + secure);
       return send(res, publicProfile(account));
     }
     if (req.method === 'POST' && path === '/api/logout') {
       await input(req);
+      if (session) await updateState(state => { const account=currentAccount(state,session); if (account) delete account.session; });
       res.setHeader('Set-Cookie', 'pok_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + secure);
       return send(res, { name: '' });
     }
     if (path === '/api/profile' && req.method === 'GET') {
-      const account = session && (await readState()).accounts[session.id];
+      const account = session && currentAccount(await readState(),session);
       return send(res, publicProfile(account));
     }
     if (!session) fail('เข้าสู่ระบบก่อนเข้าห้อง', 401);
+    if (path === '/api/history' && req.method === 'GET') {
+      const user=currentAccount(await readState(),session);
+      if (!user) fail('กรุณาเข้าสู่ระบบ',401);
+      return send(res,{history:user.history||[]});
+    }
+    if (path === '/api/lobby' && req.method === 'GET') {
+      const state=await readState();
+      const user=currentAccount(state,session);
+      if (!user) fail('กรุณาเข้าสู่ระบบ',401);
+      return send(res,{ rooms:Object.values(state.rooms).filter(room=>room.rules?.visibility==='public' && Date.now()-room.touched<roomLifetime)
+        .map(room=>({code:room.code,name:room.rules.name,count:room.players.length,capacity:room.rules.seats,locked:Boolean(room.lock)})),
+        friends:(user.friends||[]).map(id=>state.accounts[id]).filter(Boolean).map(friend=>({
+          name:friend.name, display:friend.display||friend.name, online:online(friend.id), invite:user.invites?.[friend.id]||null,
+        })),
+      });
+    }
+    if (['/api/settings','/api/friend','/api/invite'].includes(path) && req.method==='POST') {
+      const data=await input(req);
+      const state=await readState();
+      const user=currentAccount(state,session);
+      if (!user) fail('กรุณาเข้าสู่ระบบ',401);
+      let passwordHash;
+      if (path==='/api/settings' && data.password) {
+        if (typeof data.password!=='string' || data.password.length<8 || Buffer.byteLength(data.password)>72) fail('รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร และไม่เกิน 72 ไบต์');
+        if (typeof data.current!=='string' || !await bcrypt.compare(data.current,user.bcrypt)) fail('รหัสผ่านเดิมไม่ถูกต้อง',403);
+        passwordHash=await bcrypt.hash(data.password,11);
+      }
+      return send(res,await updateState(draft=>{
+        const account=currentAccount(draft,session);
+        if (!account) fail('กรุณาเข้าสู่ระบบ',401);
+        if (path==='/api/settings') {
+          if (typeof data.display==='string' && data.display.trim()) account.display=data.display.trim().normalize('NFC').slice(0,24);
+          if (['♠','♥','♦','♣','★','●'].includes(data.avatar)) account.avatar=data.avatar;
+          if (passwordHash) {
+            if (account.bcrypt!==user.bcrypt) fail('รหัสผ่านมีการเปลี่ยนแล้ว',409);
+            account.bcrypt=passwordHash;
+          }
+        } else {
+          const key='u:'+String(data.name||'').trim().normalize('NFC').toLowerCase();
+          const target=draft.accounts[key];
+          if (!target || target===account) fail('ไม่พบบัญชีเพื่อน',404);
+          account.friends ||= [];
+          if (path==='/api/friend') account.friends=account.friends.includes(key) ? account.friends.filter(item=>item!==key) : [...account.friends.slice(0,99),key];
+          else {
+            const room=draft.rooms[data.code];
+            if (!account.friends.includes(key) || !room?.players.some(item=>item.id===account.id)) fail('ส่งคำเชิญไม่ได้',403);
+            target.invites ||= {};
+            target.invites[account.id]=room.code;
+            target.friends ||= [];
+            if (!target.friends.includes(account.id)) target.friends.push(account.id);
+          }
+        }
+        return publicProfile(account);
+      }));
+    }
     if (req.method === 'POST' && path === '/api/rooms') {
-      await input(req);
+      const data=await input(req);
       const result = await updateState(state => {
         expireRooms(state);
-        const user = state.accounts[session.id];
+        const user = currentAccount(state,session);
         if (!user) fail('เข้าสู่ระบบใหม่ก่อนเข้าห้อง', 401);
         if (Object.keys(state.rooms).length >= 500) fail('ห้องเต็มชั่วคราว ลองใหม่อีกครั้ง', 503);
         let code;
         do { code = randomInt(100000, 1000000).toString(); } while (state.rooms[code]);
-        const room = { code, round: 0, phase: 'waiting', host: user.id, dealer: user.id, limit: 10, requests: [], players: [], touched: Date.now() };
+        const room = { code, instanceId:randomBytes(12).toString('hex'), round: 0, phase: 'waiting', host: user.id, dealer: user.id, limit: 10, requests: [], players: [], touched: Date.now() };
+        room.rules=rulesFrom(data?.rules);
+        room.lock=typeof data?.password==='string' && data.password.length ? sign('room:'+code+':'+data.password.slice(0,64)) : null;
+        normalize(room);
         addPlayer(room, user);
+        if(data?.ai===true){
+          room.ai=true;
+          room.rules=rulesFrom({...room.rules,mode:'practice',dealerMode:'fixed',active:2});
+          const bot={id:'ai:'+room.code,name:'เจ้ามือ AI',avatar:'♣',coins:0,bet:0,cards:[],done:false,ready:true,ai:true};
+          room.players.push(bot);
+          room.dealer=bot.id;
+        }
         state.rooms[code] = room;
         return view(room, user.id);
       });
       return send(res, result, 201);
     }
-    const route = path.match(/^\/api\/rooms\/(\d{6})(?:\/(join|draw|stand|start|reset|limit|bet|request|dealer|prepare))?$/);
+    const route = path.match(/^\/api\/rooms\/(\d{6})(?:\/(join|draw|stand|start|reset|limit|bet|request|dealer|prepare|settings|ready|chat|pause|host|kick|qr))?$/);
     if (!route) fail('ไม่พบหน้านี้', 404);
     const [, code, action] = route;
     function access(state) {
-      const user = state.accounts[session.id];
+      const user = currentAccount(state,session);
       if (!user) fail('เข้าสู่ระบบใหม่ก่อนเข้าห้อง', 401);
       const room = state.rooms[code];
       if (!room || room.touched < Date.now() - roomLifetime) fail('ไม่พบห้องนี้ ลองเช็กรหัสหรือสร้างห้องใหม่', 404);
       if (action !== 'join' && !room.players.some(player => player.id === user.id)) fail('กดเข้าห้องก่อน', 403);
       return { user, room };
     }
+    if (req.method==='GET' && action==='qr') {
+      access(await readState());
+      const url=new URL('/?room='+code,process.env.RENDER_EXTERNAL_URL || 'http://'+req.headers.host);
+      const image=await QRCode.toBuffer(url.href,{width:220});
+      res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-store'});
+      return res.end(image);
+    }
     if (req.method === 'GET' && !action) {
       const state = await readState();
       const { user, room } = access(state);
       return send(res, view({ ...room, players: room.players.map(player => ({
-        ...player, coins: state.accounts[player.id].coins,
+        ...player, name:state.accounts[player.id]?.display||player.name, avatar:state.accounts[player.id]?.avatar||player.avatar, coins:state.accounts[player.id]?.coins ?? player.coins,
       })) }, user.id));
     }
     if (req.method !== 'POST' || !action) fail('คำสั่งไม่ถูกต้อง', 405);
@@ -300,21 +520,73 @@ createServer(async (req, res) => {
     const result = await updateState(state => {
       expireRooms(state);
       const { user, room } = access(state);
-      syncWallets(room, state);
-      if (action === 'join') addPlayer(room, user);
-      else {
-        const wasResult = room.phase === 'result';
-        move(room, user, action, data, state);
-        if (!wasResult && room.phase === 'result') {
-          for (const player of room.players) state.accounts[player.id].coins = player.coins;
-        }
+      normalize(room);
+      syncWallets(room,state);
+      if (action==='join') {
+        const member=room.players.some(item=>item.id===user.id);
+        if(!member && room.ai) fail('โต๊ะนี้ใช้สำหรับฝึกคนเดียว',403);
+        if (!member && room.lock && sign('room:'+code+':'+String(data.password||'').slice(0,64))!==room.lock) fail('ใส่รหัสผ่านห้องให้ถูกต้อง',403);
+        addPlayer(room,user);
+        if (!member) room.version++;
+      } else {
+        move(room,user,action,data,state);
       }
       room.touched = Date.now();
       return view(room, user.id);
     });
+    notify(code,result.version,result.deadline);
     return send(res, result);
   } catch (error) {
     if (!error.status) console.error(error);
     if (!res.destroyed) send(res, { error: error.status ? error.message : 'เซิร์ฟเวอร์ขัดข้อง ลองอีกครั้ง' }, error.status || 500);
   }
-}).listen(Number(process.env.PORT || 3000), '0.0.0.0');
+});
+
+const sockets=new WebSocketServer({noServer:true,maxPayload:512});
+server.on('upgrade',async (req,socket,head)=>{
+  socket.on('error',()=>{});
+  try {
+    const match=req.url?.match(/^\/live\/(\d{6})$/);
+    const origin=req.headers.origin && new URL(req.headers.origin);
+    if (!match || !origin || origin.host!==req.headers.host) return socket.destroy();
+    const state=await readState();
+    const user=currentAccount(state,profile(req));
+    const room=state.rooms[match[1]];
+    if (!user || !room?.players.some(item=>item.id===user.id)) return socket.destroy();
+    sockets.handleUpgrade(req,socket,head,client=>{
+      const key=user.id;
+      connections.get(key)?.socket.close(1000,'replaced');
+      connections.set(key,{socket:client,user:key,code:room.code,alive:true});
+      client.on('error',()=>{});
+      client.on('message',()=>client.close(1008,'receive only'));
+      client.on('pong',()=>{ const entry=connections.get(key); if(entry?.socket===client) entry.alive=true; });
+      client.on('close',()=>{ if(connections.get(key)?.socket===client) connections.delete(key); });
+      client.send(JSON.stringify({version:room.version}));
+    });
+  } catch { socket.destroy(); }
+});
+setInterval(()=>{
+  for (const entry of connections.values()) {
+    if (!entry.alive) entry.socket.terminate();
+    else { entry.alive=false; entry.socket.ping(); }
+  }
+},30000).unref();
+let ticking=false;
+setInterval(async ()=>{
+  if (ticking) return;
+  ticking=true;
+  try {
+    const clock=Date.now();
+    if (![...due.values()].some(deadline=>deadline<=clock)) return;
+    const updates=await updateState(draft=>{
+      expireRooms(draft);
+      const result=[];
+      for (const room of Object.values(draft.rooms)) if (tick(normalize(room),draft)) result.push([room.code,room.version,room.deadline]);
+      return result;
+    });
+    for (const [code,deadline] of due) if (deadline<=clock) due.delete(code);
+    for (const [code,version,deadline] of updates) notify(code,version,deadline);
+  } catch (error) { console.error(JSON.stringify({event:'clock_error',code:error.code||'internal'})); }
+  finally { ticking=false; }
+},750).unref();
+server.listen(Number(process.env.PORT || 3000),'0.0.0.0');

@@ -24,24 +24,24 @@
 </form>
 <div id="wallet" hidden>
 <p id="balance"></p>
-<button id="logout" class="text" type="button">ออกจากระบบ</button>
+<button class="text" id="profile-button" type="button">โปรไฟล์และประวัติ</button> <button id="logout" class="text" type="button">ออกจากระบบ</button>
 </div>
 <form id="entry" hidden>
-<button value="create">สร้างห้องใหม่</button>
-<div class="divider">หรือเข้าห้องเพื่อน</div>
+<label for="room-name">ชื่อห้องใหม่</label><input id="room-name" maxlength="48" placeholder="โต๊ะวงป๊อก"><label for="room-password">รหัสผ่านห้อง (ถ้ามี)</label><input id="room-password" type="password" maxlength="64" autocomplete="off"><button value="create">สร้างห้องใหม่</button>
+<button type="button" class="secondary" id="practice">ฝึกเล่นกับเจ้ามือ AI</button><div class="divider">หรือเข้าห้องเพื่อน</div>
 <label for="code">รหัสห้อง</label>
 <div class="join"><input id="code" inputmode="numeric" maxlength="6" placeholder="รหัส 6 หลัก"><button class="secondary" value="join">เข้าห้อง</button></div>
-</form>
+</form><div id="lobby-list"></div>
 </section>
 <section id="game" hidden>
-<div class="room-head"><div><button class="text" id="back" type="button">‹ หน้าหลัก</button><h1>ห้อง <span id="room-code"></span></h1></div><button class="secondary" id="share" type="button">แชร์ลิงก์</button></div>
+<div class="room-head"><div><button class="text" id="back" type="button">‹ หน้าหลัก</button><h1>ห้อง <span id="room-code"></span></h1></div><div class="room-tools"><button class="secondary" id="share" type="button">แชร์ลิงก์</button><button class="secondary" id="qr" type="button">QR</button><button class="secondary" id="room-settings" type="button">กติกา</button></div></div>
 <div id="table-scroll" class="table-scroll" tabindex="0" aria-label="โต๊ะไพ่ เลื่อนดูที่นั่งได้">
 <div class="felt" id="felt">
 <div class="seats" id="seats-top"></div>
 <div class="felt-center">
 <div class="suits" aria-hidden="true">♠ ♥ ♦ ♣</div>
 <p id="status" aria-live="polite"></p>
-<div id="table-info"></div>
+<div id="table-info"></div><div id="timer" aria-label="เวลาที่เหลือ"></div>
 </div>
 <div class="seats" id="seats-bottom"></div>
 </div>
@@ -57,15 +57,25 @@
 <label for="limit">ลิมิตต่อมือ</label>
 <div class="join"><input id="limit" type="number" inputmode="numeric" min="1" step="1" required><button class="secondary">ตั้งลิมิต</button></div>
 </form>
-<div class="actions" id="actions"></div>
+<div class="actions" id="actions"></div><div id="player-audio"><button class="text" id="audio" type="button">เปิดเสียง</button><label>ระดับเสียง <input id="volume" aria-label="ระดับเสียง" type="range" min="0" max="100" value="25"></label></div>
 <form id="dealer-form" class="coin-form" hidden>
 <label for="dealer">ส่งต่อเจ้ามือ</label>
 <div class="join"><select id="dealer" required></select><button class="secondary">เปลี่ยน</button></div>
 </form>
 </div>
 </section>
+<details id="chat-panel" hidden>
+<summary>แชตโต๊ะ</summary>
+<div id="messages" aria-live="polite"></div>
+<form id="chat-form"><label for="message">ข้อความ</label><div class="join"><input id="message" maxlength="250" required><button>ส่ง</button></div></form>
+<div class="actions"><button class="secondary" id="reaction" type="button">👏</button><button class="secondary" id="mute" type="button">ซ่อนข้อความผู้เล่น</button></div>
+</details>
+<dialog id="details-modal">
+<button class="text" id="close-modal" type="button">ปิด</button>
+<div id="modal-content"></div>
+</dialog>
 <p id="notice" class="notice" role="status" hidden></p>
-<details><summary>กติกาของโต๊ะนี้</summary><p>เล่นได้ 2–20 คนด้วยเหรียญในเกม บัญชีใหม่เริ่มที่ 500 เหรียญ ยอดเดียวกันใช้ได้ทุกห้อง เจ้ามือตั้งลิมิตต่อมือและส่งต่อให้คนอื่นได้ ไพ่ A มีค่า 1 ส่วน 10/J/Q/K มีค่า 0 บวกแล้วดูหลักหน่วย</p><p>ไพ่สองใบแรกได้ 8 หรือ 9 คือป๊อกและอยู่ทันที ป๊อกชนะมือปกติ คนที่เหลือเลือกจั่วเพิ่มหนึ่งใบหรืออยู่ เจ้ามือเลือกทีหลัง ผู้เล่นเทียบกับเจ้ามือ แต้มเสมอไม่มีใครเสียเหรียญ</p><p>ไพ่ดอกเดียวกันหรือหน้าเดียวกันทั้งมือได้ 2 เด้งสำหรับสองใบ หรือ 3 เด้งสำหรับสามใบ ผู้ชนะรับเหรียญที่ลงคูณเด้งของตัวเอง ระบบกันยอดแพ้ได้สูงสุด 3 เด้งต่อมือ ไพ่จั่วมีตามจำนวนที่เหลือและกันไว้ให้เจ้ามือหนึ่งใบถ้ายังมีสิทธิ์จั่ว</p></details>
+<details><summary>กติกาของโต๊ะนี้</summary><p>เล่นได้ 2–20 คนด้วยเหรียญในเกม บัญชีใหม่เริ่มที่ 500 เหรียญ ยอดเดียวกันใช้ได้ทุกห้อง เจ้ามือตั้งลิมิตต่อมือและส่งต่อให้คนอื่นได้ ไพ่ A มีค่า 1 ส่วน 10/J/Q/K มีค่า 0 บวกแล้วดูหลักหน่วย</p><p>ไพ่สองใบแรกได้ 8 หรือ 9 คือป๊อกและอยู่ทันที ป๊อกชนะมือปกติ คนที่เหลือเลือกจั่วเพิ่มหนึ่งใบหรืออยู่ เจ้ามือเลือกทีหลัง ผู้เล่นเทียบกับเจ้ามือ แต้มเสมอไม่มีใครเสียเหรียญ</p><p>ไพ่ดอกเดียวกันหรือหน้าเดียวกันทั้งมือได้ 2 เด้งสำหรับสองใบ หรือ 3 เด้งสำหรับสามใบ ผู้ชนะรับเหรียญที่ลงคูณเด้งของตัวเอง ระบบกันยอดแพ้ได้สูงสุดตามกติกาของห้อง นั่งได้สูงสุด 20 คน แจกไพ่ไม่เกิน 17 คนรวมเจ้ามือในแต่ละรอบ</p></details>
 </main>
 </body>
 </html>

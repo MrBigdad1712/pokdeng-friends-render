@@ -34,3 +34,26 @@ button.secondary{border-color:var(--line);background:#214a3e;color:var(--cream);
 select{font:inherit;width:100%;min-height:46px;border-radius:12px;border:1px solid var(--line);background:#102a23;color:var(--cream);padding:8px}
 @media(max-width:480px){.felt{padding-inline:8px;border-radius:48px}.seats{gap:4px}.player-controls{padding:12px}}
 @media(max-width:850px){.wide-table::after{content:"เลื่อนดูที่นั่งด้านข้าง";display:block;position:sticky;left:0;width:max-content;margin:6px 0 0 4px;color:var(--muted);font-size:.78rem}}
+.room-tools{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+#timer{min-height:20px;color:var(--gold);font-variant-numeric:tabular-nums}
+.active-turn{border-color:var(--gold);box-shadow:0 0 9px #ffd48288}
+.card{position:relative;overflow:hidden}
+.card-flap{position:absolute;inset:0;padding:0;min-height:0;border:0;border-radius:inherit;touch-action:none;background:repeating-linear-gradient(45deg,#284e68,#284e68 4px,#315f80 4px,#315f80 8px)}
+.felt[data-stage=CARD_VIEWING]:not([data-motion=off]) .card{animation:deal .45s ease-out both}
+.felt[data-stage=ROUND_END]:not([data-motion=off]) .card{animation:reveal .3s ease-out both}
+@keyframes deal{from{opacity:0;transform:translateY(25px) rotate(-9deg)}}
+@keyframes reveal{from{transform:rotateY(85deg)}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important}}
+#player-audio{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:6px}
+#player-audio input{width:80px;min-height:24px;vertical-align:middle;accent-color:var(--gold)}
+#lobby-list button{margin:5px}
+#messages{max-height:190px;overflow:auto;background:#102a23;border-radius:10px;padding:6px 10px}
+#messages p{overflow-wrap:anywhere;margin:5px 0}
+dialog{max-height:88dvh;width:min(92vw,520px);border:1px solid var(--line);border-radius:20px;padding:16px;background:#173c33;color:var(--cream)}
+dialog::backdrop{background:#051410c9}
+dialog form{margin:8px 0 16px;max-width:none}
+dialog label input,dialog label select{display:block;margin-top:3px}
+dialog label input[type=checkbox]{display:inline-block;width:auto;min-height:0;margin-inline:10px;accent-color:var(--gold)}
+dialog .cards{justify-content:flex-start}
+#notice:not([hidden]){position:sticky;bottom:8px;padding:8px 12px;background:#302a19;border:1px solid #b68e52;border-radius:10px;z-index:2}
+@media(max-width:600px){.room-tools button{min-height:38px;padding:5px 8px}.room-tools{max-width:52%}#actions{position:sticky;bottom:5px;z-index:1}}
