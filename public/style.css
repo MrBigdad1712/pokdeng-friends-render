@@ -288,3 +288,26 @@ body:has(#turn-panel:not([hidden])){padding-bottom:220px}
 #preselect-actions{display:flex;justify-content:center;gap:7px;flex-wrap:wrap;margin:5px 0}
 #preselect-actions button[aria-pressed=true]{background:#227058;color:#fff;border-color:#185943}
 #preselect-status{font-size:.92rem}
+
+/* Ivory faces, mirrored corner indices and traditional suit-pip layouts. */
+.card.portrait-card,#private-hand .card.portrait-card{background:#fffefa;color:var(--card-ink,#172321);border-color:#e2dac7}
+.portrait-card.red{--card-ink:#b22131}
+.card-art{position:absolute;inset:11% 18%;overflow:hidden;border-radius:2px}
+.card-art .card-portrait{inset:0 -14%}
+.number-card .card-art{inset:9% 11%;opacity:.2;mask-image:linear-gradient(transparent 1%,#000 23%,#000 77%,transparent 99%)}
+.court-card .card-art{border:1px solid #b59b64}
+.card-pips{position:absolute;inset:16% 28%;color:#152320}
+.card-pip{position:absolute;line-height:1;font-family:Georgia,'Times New Roman',serif;font-size:1em;transform:translate(-50%,-50%)}
+.card-pip.inverted{transform:translate(-50%,-50%) rotate(180deg)}
+.ace-card .card-pip{font-size:2.15em}
+.portrait-card.red .card-pips,.portrait-card.red .card-index{color:#b22131}
+.portrait-card .card-index,#private-hand .portrait-card .card-index,#turn-cards .card-index,#dealer-reveal-cards .card-index{display:grid;justify-items:center;gap:0;top:4%;left:4%;padding:0 1px;background:#fffefa;color:inherit;border-radius:2px;font-weight:900;font-size:.72em;line-height:.92;box-shadow:none}
+.portrait-card.red .card-index,#private-hand .portrait-card.red .card-index{color:#b22131}
+.portrait-card .card-index.corner-opposite,#private-hand .portrait-card .card-index.corner-opposite,#turn-cards .card-index.corner-opposite,#dealer-reveal-cards .card-index.corner-opposite{top:auto;left:auto;right:4%;bottom:4%;transform:rotate(180deg)}
+.index-suit{font-family:Georgia,'Times New Roman',serif;font-size:1.02em}
+#private-hand .portrait-card .card-index{font-size:.57em}
+#private-hand .card-pip{font-size:.61em}
+#private-hand .ace-card .card-pip{font-size:1.35em}
+.seat .card-pip{font-size:.63em}
+.seat .ace-card .card-pip{font-size:1.15em}
+.seat .portrait-card .card-index{font-size:.71em}

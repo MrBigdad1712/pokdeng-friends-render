@@ -157,6 +157,13 @@ const portraitTiles={
   D:[0,1,2,3,4,5,6,7,8,9,10,11,12],
   C:[0,1,2,3,4,5,6,7,8,9,10,11,12],
 };
+const pipPairs=rows=>rows.flatMap(y=>[[0,y],[100,y]]);
+const pipLayouts=[
+  [[50,50]], [[50,0],[50,100]], [[50,0],[50,50],[50,100]],
+  pipPairs([0,100]), [...pipPairs([0,100]),[50,50]], pipPairs([0,50,100]),
+  [...pipPairs([0,50,100]),[50,25]], [...pipPairs([0,50,100]),[50,25],[50,75]],
+  [...pipPairs([0,33,67,100]),[50,50]], [...pipPairs([0,33,67,100]),[50,17],[50,83]],
+];
 function cards(items) {
   const row = make('div', '', 'cards');
   for (const item of items) {
@@ -166,7 +173,7 @@ function cards(items) {
       card.setAttribute('aria-label', 'ไพ่คว่ำ');
     } else {
       const rank=['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'][item.rank - 1];
-      const suit={ H: '♥', D: '♦', S: '♠', C: '♣' }[item.suit];
+      const suit={ H: '♥', D: '♦', S: '♠', C: '♣' }[item.suit]+'\uFE0E';
       if ('HD'.includes(item.suit)) card.classList.add('red');
       card.dataset.suit=item.suit;
       card.classList.add('portrait-card');
@@ -174,7 +181,29 @@ function cards(items) {
       portrait.setAttribute('aria-hidden','true');
       const tile=portraitTiles[item.suit][item.rank-1];
       portrait.style.backgroundPosition=(tile%4)/3*100+'% '+Math.floor(tile/4)/3*100+'%';
-      card.append(portrait,make('div',rank+suit,'card-index'));
+      const art=make('div','','card-art');
+      art.append(portrait);
+      card.append(art);
+      const pips=pipLayouts[item.rank-1];
+      if(pips) {
+        card.classList.add('number-card');
+        if(item.rank===1) card.classList.add('ace-card');
+        const layout=make('div','','card-pips');
+        layout.setAttribute('aria-hidden','true');
+        for(const [x,y] of pips) {
+          const pip=make('div',suit,y>50?'card-pip inverted':'card-pip');
+          pip.style.left=x+'%';
+          pip.style.top=y+'%';
+          layout.append(pip);
+        }
+        card.append(layout);
+      } else card.classList.add('court-card');
+      for(const inverted of [false,true]) {
+        const corner=make('div','','card-index'+(inverted?' corner-opposite':''));
+        if(inverted) corner.setAttribute('aria-hidden','true');
+        corner.append(make('div',rank),make('div',suit,'index-suit'));
+        card.append(corner);
+      }
     }
     row.append(card);
   }
