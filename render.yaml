@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: pokdeng-friends
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: SESSION_SECRET
+        generateValue: true

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#102b26">
+<title>วงป๊อก · ป๊อกเด้งกับเพื่อน</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+<header><a href="/" class="brand">♠ วงป๊อก</a><span>ป๊อกเด้งกับเพื่อน</span></header>
+<section id="lobby" class="panel">
+<div class="illustration" aria-hidden="true"><div class="card red">Q<span>♥</span></div><div class="card">9<span>♠</span></div></div>
+<h1>ตั้งวงป๊อกเด้ง</h1><p>คนละมือถือ เล่นโต๊ะเดียวกัน</p>
+<form id="entry">
+<label for="name">ชื่อเล่น</label>
+<input id="name" maxlength="48" autocomplete="nickname" placeholder="ใส่ชื่อที่เพื่อนรู้จัก" required>
+<button value="create">สร้างห้องใหม่</button>
+<div class="divider">หรือเข้าห้องเพื่อน</div>
+<label for="code">รหัสห้อง</label>
+<div class="join"><input id="code" inputmode="numeric" maxlength="6" placeholder="รหัส 6 หลัก"><button class="secondary" value="join">เข้าห้อง</button></div>
+</form>
+</section>
+<section id="game" hidden>
+<div class="room-head"><div><button class="text" id="back" type="button">‹ หน้าหลัก</button><h1>ห้อง <span id="room-code"></span></h1></div><button class="secondary" id="share" type="button">แชร์ลิงก์</button></div>
+<div class="panel table"><p id="status" aria-live="polite"></p><div id="mine"></div><div class="actions" id="actions"></div></div>
+<h2>ผู้เล่น</h2><div id="players"></div>
+</section>
+<p id="notice" class="notice" role="status" hidden></p>
+<details><summary>กติกาของโต๊ะนี้</summary><p>เล่น 2–8 คนด้วยคะแนนในเกม เจ้ามือสลับทุกตา ไพ่ A มีค่า 1 ส่วน 10/J/Q/K มีค่า 0 บวกแล้วดูหลักหน่วย</p><p>ไพ่สองใบแรกได้ 8 หรือ 9 คือป๊อกและอยู่ทันที ป๊อกชนะมือปกติ คนที่เหลือเลือกจั่วเพิ่มหนึ่งใบหรืออยู่ เจ้ามือเลือกทีหลัง ผู้เล่นเทียบกับเจ้ามือ แต้มเสมอไม่มีใครได้คะแนน</p><p>ไพ่ดอกเดียวกันหรือหน้าเดียวกันทั้งมือได้ 2 เด้งสำหรับสองใบ หรือ 3 เด้งสำหรับสามใบ ผู้ชนะได้คะแนนตามจำนวนเด้งจากอีกฝ่าย</p></details>
+</main>
+</body>
+</html>

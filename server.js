@@ -1,0 +1,173 @@
+import { createServer } from 'node:http';
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+const secret = process.env.SESSION_SECRET || randomBytes(32);
+const rooms = new Map();
+const assets = new Map([
+  ['/', 'index.html', 'text/html'], ['/style.css', 'style.css', 'text/css'], ['/app.js', 'app.js', 'text/javascript'],
+].map(([path, file, type]) => [path, [readFileSync(new URL('./public/' + file, import.meta.url)), type]]));
+
+function fail(message, status = 400) {
+  throw Object.assign(new Error(message), { status });
+}
+function sign(body) {
+  return createHmac('sha256', secret).update(body).digest('hex');
+}
+function profile(req) {
+  const match = (req.headers.cookie || '').match(/(?:^|;\s*)pok=([\w-]+)\.([a-f0-9]{64})(?:;|$)/);
+  if (!match || !timingSafeEqual(Buffer.from(match[2]), Buffer.from(sign(match[1])))) return null;
+  return JSON.parse(Buffer.from(match[1], 'base64url'));
+}
+function send(res, data, status = 200) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(data));
+}
+async function input(req) {
+  if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) fail('รูปแบบข้อมูลไม่ถูกต้อง', 415);
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > 2048) fail('ข้อมูลยาวเกินไป', 413);
+  }
+  try { return JSON.parse(body); } catch { fail('ข้อมูลไม่ถูกต้อง'); }
+}
+
+function makeDeck() {
+  const cards = [...'SHDC'].flatMap(suit => Array.from({ length: 13 }, (_, index) => ({ suit, rank: index + 1 })));
+  for (let index = cards.length - 1; index > 0; index--) {
+    const other = randomInt(index + 1);
+    [cards[index], cards[other]] = [cards[other], cards[index]];
+  }
+  return cards;
+}
+function hand(cards) {
+  const points = cards.reduce((total, card) => total + (card.rank >= 10 ? 0 : card.rank), 0) % 10;
+  const pok = cards.length === 2 && points >= 8;
+  const sameSuit = cards.every(card => card.suit === cards[0].suit);
+  const sameRank = cards.every(card => card.rank === cards[0].rank);
+  return { points, pok, multiplier: sameSuit || sameRank ? cards.length : 1 };
+}
+function addPlayer(room, user) {
+  const player = room.players.find(item => item.id === user.id);
+  if (player) { player.name = user.name; return; }
+  if (room.phase === 'playing') fail('กำลังเล่นอยู่ ลองเข้าหลังจบรอบ', 409);
+  if (room.players.length >= 8) fail('ห้องเต็มแล้ว', 409);
+  room.players.push({ ...user, score: 0, cards: [], done: false, change: 0 });
+}
+function view(room, id) {
+  return {
+    code: room.code, round: room.round, phase: room.phase, me: id, host: room.host, dealer: room.dealer,
+    players: room.players.map(player => {
+      const visible = player.id === id || room.phase === 'result';
+      return { id: player.id, name: player.name, score: player.score, done: player.done,
+        cards: visible ? player.cards : player.cards.map(() => null),
+        hand: visible && player.cards.length ? hand(player.cards) : null,
+        change: room.phase === 'result' ? player.change : null };
+    }),
+  };
+}
+function finishIfReady(room) {
+  if (room.players.some(player => !player.done)) return;
+  const dealer = room.players.find(player => player.id === room.dealer);
+  const house = hand(dealer.cards);
+  for (const player of room.players) {
+    if (player === dealer) continue;
+    const own = hand(player.cards);
+    const comparison = Number(own.pok) - Number(house.pok) || own.points - house.points;
+    player.change = comparison > 0 ? own.multiplier : comparison < 0 ? -house.multiplier : 0;
+    player.score += player.change;
+    dealer.change -= player.change;
+  }
+  dealer.score += dealer.change;
+  room.phase = 'result';
+}
+function move(room, user, action) {
+  const player = room.players.find(item => item.id === user.id);
+  if (action === 'start' || action === 'reset') {
+    if (room.host !== user.id) fail('เฉพาะเจ้าของห้อง', 403);
+    if (action === 'reset') {
+      if (room.phase !== 'playing') fail('ไม่มีรอบให้ยกเลิก', 409);
+      room.phase = 'waiting';
+      room.dealer = null;
+      for (const item of room.players) Object.assign(item, { cards: [], done: false, change: 0 });
+      return;
+    }
+    if (room.players.length < 2) fail('ต้องมีผู้เล่นอย่างน้อย 2 คน');
+    if (room.phase === 'playing') fail('รอบนี้ยังเล่นอยู่', 409);
+    room.deck = makeDeck();
+    room.dealer = room.players[room.round % room.players.length].id;
+    room.round++;
+    room.phase = 'playing';
+    for (const item of room.players) {
+      item.cards = [room.deck.pop(), room.deck.pop()];
+      item.done = hand(item.cards).pok;
+      item.change = 0;
+    }
+    finishIfReady(room);
+    return;
+  }
+  if (room.phase !== 'playing' || player.done) fail('เลือกไปแล้วหรือจบรอบแล้ว', 409);
+  if (user.id === room.dealer && room.players.some(item => item !== player && !item.done)) fail('รอผู้เล่นคนอื่นก่อน', 409);
+  if (action === 'draw') player.cards.push(room.deck.pop());
+  player.done = true;
+  finishIfReady(room);
+}
+
+createServer(async (req, res) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  const path = (req.url || '').split('?')[0];
+  try {
+    if (req.method === 'GET' && assets.has(path)) {
+      const [body, type] = assets.get(path);
+      res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-cache' });
+      return res.end(body);
+    }
+    if (req.method === 'GET' && path === '/health') return send(res, { ok: true });
+    const user = profile(req);
+    if (path === '/api/profile' && req.method === 'GET') return send(res, { name: user?.name || '' });
+    if (path === '/api/profile' && req.method === 'POST') {
+      const data = await input(req);
+      const name = typeof data?.name === 'string' ? data.name.trim().normalize('NFC') : '';
+      if (!name || [...name].length > 24 || /[\p{Cc}\p{Cf}]/u.test(name)) fail('ใส่ชื่อเล่น 1–24 ตัวอักษร');
+      const body = Buffer.from(JSON.stringify({ id: user?.id || randomBytes(16).toString('hex'), name })).toString('base64url');
+      const secure = process.env.RENDER === 'true';
+      res.setHeader('Set-Cookie', 'pok=' + body + '.' + sign(body) + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000' + (secure ? '; Secure' : ''));
+      return send(res, { name });
+    }
+    if (!path.startsWith('/api/')) fail('ไม่พบหน้านี้', 404);
+    if (!user) fail('ใส่ชื่อเล่นก่อนเข้าห้อง', 401);
+    if (req.method === 'POST' && path === '/api/rooms') {
+      await input(req);
+      if (rooms.size >= 500) fail('ห้องเต็มชั่วคราว ลองใหม่อีกครั้ง', 503);
+      let code;
+      do { code = randomInt(100000, 1000000).toString(); } while (rooms.has(code));
+      const room = { code, round: 0, phase: 'waiting', host: user.id, dealer: null, players: [], touched: Date.now() };
+      addPlayer(room, user);
+      rooms.set(code, room);
+      return send(res, view(room, user.id), 201);
+    }
+    const route = path.match(/^\/api\/rooms\/(\d{6})(?:\/(join|draw|stand|start|reset))?$/);
+    if (!route) fail('ไม่พบหน้านี้', 404);
+    const [, code, action] = route;
+    if (req.method === 'POST' && action) await input(req);
+    else if (req.method !== 'GET' || action) fail('คำสั่งไม่ถูกต้อง', 405);
+    const room = rooms.get(code);
+    if (!room) fail('ไม่พบห้องนี้ ลองเช็กรหัสหรือสร้างห้องใหม่', 404);
+    if (action === 'join') addPlayer(room, user);
+    else {
+      if (!room.players.some(player => player.id === user.id)) fail('กดเข้าห้องก่อน', 403);
+      if (action) move(room, user, action);
+    }
+    room.touched = Date.now();
+    return send(res, view(room, user.id));
+  } catch (error) {
+    if (!error.status) console.error(error);
+    if (!res.destroyed) send(res, { error: error.status ? error.message : 'เซิร์ฟเวอร์ขัดข้อง ลองอีกครั้ง' }, error.status || 500);
+  }
+}).listen(Number(process.env.PORT || 3000), '0.0.0.0');
+
+setInterval(() => {
+  for (const [code, room] of rooms) if (Date.now() - room.touched > 12 * 3600_000) rooms.delete(code);
+}, 60_000).unref();
