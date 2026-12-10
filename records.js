@@ -73,6 +73,12 @@ export async function projectChanges(client, previous, state) {
     }
   }
   for(const account of accounts){
+    const previousLoans=previous.accounts[account.id]?.loanHistory?.length || 0;
+    for(const entry of (account.loanHistory || []).slice(previousLoans)){
+      await client.query(`INSERT INTO pok_wallet_transactions VALUES($1,$2,NULL,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
+        [account.id,'loan:'+entry.id,entry.action==='borrow'?entry.amount:-entry.amount,entry.coins,
+          entry.action==='borrow'?'loan_borrow':'loan_repay',instant(entry.at)]);
+    }
     const records=new Set((previous.accounts[account.id]?.history||[]).map(item=>item.roundId));
     for(const entry of (account.history||[]).filter(item=>!records.has(item.roundId) && rounds.has(item.roundId))){
       await client.query('INSERT INTO pok_match_results VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',

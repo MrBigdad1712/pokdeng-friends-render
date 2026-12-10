@@ -34,6 +34,41 @@ async function testServer() {
   await start();
   return { base, async restart(){await stop();await start();}, async close(){await stop();await rm(directory,{recursive:true,force:true});} };
 }
+test('coin loans are private, retry-safe and survive restart', { timeout:15000 }, async()=>{
+  const server = await testServer();
+  async function request(path, cookie, body, status = 200) {
+    const headers = {'Content-Type':'application/json', ...(cookie ? {Cookie:cookie} : {})};
+    const response = await fetch(server.base + '/api/' + path,{headers,
+      ...(body === undefined ? {} : {method:'POST',body:JSON.stringify(body)})});
+    const data = await response.json();
+    assert.equal(response.status,status,JSON.stringify(data));
+    return {data,cookie:response.headers.get('set-cookie')?.split(';')[0]};
+  }
+  try {
+    const password = 'integration-password';
+    const {cookie} = await request('register',null,{name:'Borrower',password});
+    const friend = (await request('register',null,{name:'Friend',password})).cookie;
+    await request('loans',null,undefined,401);
+    const borrow = {action:'borrow',amount:400,requestId:randomUUID()};
+    const attempts = await Promise.all([request('loans',cookie,borrow),request('loans',cookie,borrow)]);
+    for (const {data} of attempts) {
+      assert.equal(data.coins,900);
+      assert.equal(data.debt,400);
+      assert.equal(data.history.length,1);
+    }
+    await request('loans',cookie,{...borrow,amount:100},409);
+    await request('loans',cookie,{...borrow,amount:101,requestId:randomUUID()},409);
+    await request('loans',cookie,{action:'repay',amount:75,requestId:randomUUID()});
+    await server.restart();
+    const {data} = await request('loans',cookie);
+    assert.equal(data.coins,825);
+    assert.equal(data.debt,325);
+    assert.deepEqual(data.history.map(({action,amount,debt})=>[action,amount,debt]),[
+      ['repay',75,325],['borrow',400,400],
+    ]);
+    assert.deepEqual((await request('loans',friend)).data,{coins:500,debt:0,limit:500,history:[]});
+  } finally { await server.close(); }
+});
 test('online room, private cards, timed turns, 17 active seats, idempotency and durable wallet', { timeout:45000 }, async()=>{
   const server=await testServer();
   async function req(endpoint,cookie,body,status=200){

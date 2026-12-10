@@ -927,6 +927,60 @@ function showAccount(next) {
   get('name').value = account.name;
   try { localStorage.setItem('pok-name', account.name); } catch { /* Private mode */ }
 }
+const loansDialog = get('loans-dialog');
+const loansForm = get('loans-form');
+const loansStatus = get('loans-status');
+let latestLoanRequest;
+let loanBusy = false;
+
+function showLoans(data) {
+  get('loans-balance').textContent = `มี ${data.coins} เหรียญ · ค้าง ${data.debt} เหรียญ · กู้ได้อีก ${data.limit - data.debt}`;
+  get('loans-history').replaceChildren(...(data.history.length ? data.history.map(entry =>
+    make('li', `${new Date(entry.at).toLocaleString('th-TH')} · ${entry.action === 'borrow' ? 'กู้' : 'คืน'} ${entry.amount} เหรียญ · ค้าง ${entry.debt}`)
+  ) : [make('li','ยังไม่มีรายการ')]));
+}
+
+async function openLoans() {
+  if (loanBusy) return;
+  loanBusy = true;
+  try {
+    const data = await api('/loans');
+    loansStatus.textContent = '';
+    showLoans(data);
+    loansDialog.showModal();
+  } catch (error) { notice(error.message); }
+  finally { loanBusy = false; }
+}
+get('loans-open').addEventListener('click',openLoans);
+get('table-loans-open').addEventListener('click',openLoans);
+get('loans-close').addEventListener('click', () => loansDialog.close());
+loansForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (loanBusy || !event.submitter) return;
+  const action = event.submitter.value;
+  const amount = get('loan-amount').valueAsNumber;
+  if (latestLoanRequest?.action !== action || latestLoanRequest.amount !== amount) {
+    latestLoanRequest = {action, amount, requestId:crypto.randomUUID()};
+  }
+  loanBusy = true;
+  for (const button of loansForm.querySelectorAll('button')) button.disabled = true;
+  try {
+    const data = await api('/loans',latestLoanRequest);
+    latestLoanRequest = null;
+    showAccount({...account, coins:data.coins});
+    showLoans(data);
+    loansForm.reset();
+    loansStatus.textContent = action === 'borrow' ? 'รับเหรียญแล้ว' : 'คืนเหรียญแล้ว';
+    if (room) refresh();
+  } catch (error) {
+    if (error.status) latestLoanRequest = null;
+    loansStatus.textContent = error.message;
+  } finally {
+    loanBusy = false;
+    for (const button of loansForm.querySelectorAll('button')) button.disabled = false;
+  }
+});
+
 async function restoreRoom() {
   const code = get('code').value;
   if (!account || !code) return;

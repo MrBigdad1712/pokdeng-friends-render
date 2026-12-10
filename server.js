@@ -571,6 +571,42 @@ const server = createServer(async (req, res) => {
       return send(res, publicProfile(account));
     }
     if (!session) fail('เข้าสู่ระบบก่อนเข้าห้อง', 401);
+    if (path === '/api/loans' && ['GET','POST'].includes(req.method)) {
+      const loanView = account => ({ coins:account.coins, debt:account.loanDebt || 0, limit:500,
+        history:(account.loanHistory || []).slice(-50).reverse() });
+      if (req.method === 'GET') {
+        const account = currentAccount(await readState(),session);
+        if (!account) fail('กรุณาเข้าสู่ระบบ',401);
+        return send(res,loanView(account));
+      }
+      const { action, amount, requestId } = await input(req);
+      if (!['borrow','repay'].includes(action) || !Number.isSafeInteger(amount) || amount < 1 || amount > 500
+          || typeof requestId !== 'string' || !/^[0-9a-f-]{36}$/.test(requestId)) fail('ข้อมูลรายการกู้หรือคืนเหรียญไม่ถูกต้อง');
+      const result = await updateState(state => {
+        const account = currentAccount(state,session);
+        if (!account) fail('กรุณาเข้าสู่ระบบ',401);
+        const previous = account.loanHistory?.find(entry => entry.id === requestId);
+        if (previous) {
+          if (previous.action !== action || previous.amount !== amount) fail('รหัสรายการถูกใช้แล้ว',409);
+          return loanView(account);
+        }
+        const debt = account.loanDebt || 0;
+        if (action === 'borrow' && debt + amount > 500) fail('ยอดค้างรวมเกินวงเงิน 500 เหรียญ',409);
+        if (action === 'repay') {
+          if (amount > debt || amount > account.coins) fail('ยอดคืนเกินหนี้ค้างหรือเหรียญที่มี',409);
+          if (Object.values(state.rooms).some(room => room.phase === 'playing'
+              && room.players.some(player => ownerOf(player) === account.id && player.cards.length)
+              && room.rules?.mode !== 'practice')) fail('รอให้รอบที่กำลังเล่นจบก่อนคืนเหรียญ',409);
+        }
+        const change = action === 'borrow' ? amount : -amount;
+        account.coins += change;
+        account.loanDebt = debt + change;
+        account.loanHistory ||= [];
+        account.loanHistory.push({id:requestId,action,amount,at:Date.now(),coins:account.coins,debt:account.loanDebt});
+        return loanView(account);
+      });
+      return send(res,result);
+    }
     if (path === '/api/history' && req.method === 'GET') {
       const user=currentAccount(await readState(),session);
       if (!user) fail('กรุณาเข้าสู่ระบบ',401);

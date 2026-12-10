@@ -24,6 +24,7 @@
 </form>
 <div id="wallet" hidden>
 <p id="balance"></p>
+<button id="loans-open" class="secondary" type="button">กู้ / คืนเหรียญ</button>
 <button class="text" id="profile-button" type="button">โปรไฟล์และประวัติ</button> <button id="logout" class="text" type="button">ออกจากระบบ</button>
 </div>
 <form id="entry" hidden>
@@ -56,6 +57,7 @@
 </div>
 </div>
 <div class="panel player-controls">
+<button id="table-loans-open" class="text" type="button">กู้ / คืนเหรียญ</button>
 <div id="leg-picker" aria-label="เลือกขาของคุณ" hidden></div>
 <form id="bet-form" class="coin-form" hidden>
 <div class="bet-summary"><strong>เลือกชิป</strong><output id="bet-total"></output></div>
@@ -92,6 +94,21 @@
 <form id="chat-form"><label for="message">ข้อความ</label><div class="join"><input id="message" maxlength="250" required><button>ส่ง</button></div></form>
 <div class="actions"><button class="secondary" id="mute" type="button">ซ่อนข้อความผู้เล่น</button></div>
 </details>
+<dialog id="loans-dialog" aria-labelledby="loans-title">
+  <h2 id="loans-title">กู้ / คืนเหรียญ</h2>
+  <p id="loans-balance"></p>
+  <p>กู้เหรียญในเกมจากระบบได้สูงสุด 500 เหรียญค้างชำระ ไม่มีดอกเบี้ย คืนบางส่วนได้</p>
+  <form id="loans-form">
+    <label for="loan-amount">จำนวนเหรียญ</label>
+    <input id="loan-amount" type="number" inputmode="numeric" min="1" max="500" required>
+    <button value="borrow">กู้เหรียญ</button>
+    <button value="repay" class="secondary">คืนเหรียญ</button>
+  </form>
+  <p id="loans-status" role="status"></p>
+  <h3>ประวัติ 50 รายการล่าสุด</h3>
+  <ol id="loans-history"></ol>
+  <button id="loans-close" class="secondary" type="button">ปิด</button>
+</dialog>
 <dialog id="details-modal">
 <button class="text" id="close-modal" type="button">ปิด</button>
 <div id="modal-content"></div>
