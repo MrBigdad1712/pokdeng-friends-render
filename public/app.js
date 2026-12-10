@@ -14,7 +14,7 @@ let serverOffset=0;
 let refreshing=false;
 let audioContext;
 let sound=false;
-let revealed=new Set();
+let privateHandKey='';
 let muted=new Set();
 const stageNames={WAITING:'รอผู้เล่น',READY:'พร้อมเล่น',BETTING:'เปิดรับเหรียญ',CARD_VIEWING:'แจกไพ่',PLAYER_TURN:'ตาผู้เล่น',DEALER_TURN:'ตาเจ้ามือ',ROUND_END:'เปิดไพ่แล้ว',PAUSED:'พักเกม'};
 const outcomes={win:'ชนะ',lose:'แพ้',tie:'เสมอ'};
@@ -61,7 +61,7 @@ async function api(path, data) {
   if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
   return result;
 }
-function cards(items, squeeze = false) {
+function cards(items) {
   const row = make('div', '', 'cards');
   for (const item of items) {
     const card = make('div', '', 'card');
@@ -72,31 +72,91 @@ function cards(items, squeeze = false) {
       card.textContent = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'][item.rank - 1];
       if ('HD'.includes(item.suit)) card.classList.add('red');
       card.append(make('span', { H: '♥', D: '♦', S: '♠', C: '♣' }[item.suit]));
-      if(squeeze && !revealed.has(item.id)){
-        const flap=make('button','','card-flap');
-        flap.type='button';
-        flap.setAttribute('aria-label','ลากหรือกดเปิดไพ่');
-        let origin;
-        flap.addEventListener('pointerdown',event=>{origin=event.clientX;flap.setPointerCapture(event.pointerId);});
-        flap.addEventListener('pointermove',event=>{
-          if(origin===undefined) return;
-          const amount=Math.min(100,Math.abs(event.clientX-origin)*2.5);
-          flap.style.clipPath='inset(0 0 0 '+amount+'%)';
-          if(amount>=85) open();
-        });
-        flap.addEventListener('pointerup',()=>{origin=undefined;});
-        function open(){
-          revealed.add(item.id);
-          flap.remove();
-          soundNote(300);
-        }
-        flap.addEventListener('click',open);
-        card.append(flap);
-      }
     }
     row.append(card);
   }
   return row;
+}
+const privateHand=get('private-hand');
+privateHand.addEventListener('cancel',event=>event.preventDefault());
+function openHand(me,interactive) {
+  const key=room.code+':'+room.roundId+':'+me.cards.length+':'+interactive;
+  if(privateHand.open && privateHandKey===key) return;
+  privateHandKey=key;
+  privateHand.dataset.motion=room.rules.animation;
+  get('private-title').textContent=interactive && me.cards.length===3?'ลุ้นไพ่ที่จั่ว':'ไพ่ของคุณ';
+  const row=cards(me.cards);
+  get('private-cards').replaceChildren(row);
+  const confirm=get('private-confirm');
+  get('private-error').textContent='';
+  confirm.textContent=interactive?'ดูครบแล้ว':'กลับไปที่โต๊ะ';
+  const result=get('private-result');
+  const covered=new Set();
+  const showResult=()=>{
+    confirm.disabled=covered.size>0;
+    result.textContent=covered.size?'ลากตามมุมไพ่ หรือแตะเพื่อเปิด':handLabel(me.hand);
+  };
+  [...row.children].forEach((card,index)=>{
+    if(!interactive || (me.cards.length===3 && index<2)) return;
+    card.setAttribute('aria-hidden','false');
+    for(const child of card.children) child.setAttribute('aria-hidden','true');
+    const flap=make('button','','card-flap');
+    flap.type='button';
+    flap.setAttribute('aria-label','เปิดไพ่ใบที่ '+(index+1));
+    const face=make('div','','private-face');
+    face.append(...card.childNodes);
+    face.setAttribute('aria-hidden','true');
+    card.append(face,flap);
+    covered.add(flap);
+    let origin;
+    let dragged=false;
+    let progress=0;
+    function flip(){
+      if(!covered.delete(flap)) return;
+      face.removeAttribute('aria-hidden');
+      flap.remove();
+      card.classList.add('just-opened');
+      soundNote(300+index*70);
+      showResult();
+      (covered.values().next().value || confirm).focus();
+    }
+    flap.addEventListener('pointerdown',event=>{
+      origin=[event.clientX,event.clientY];
+      dragged=false;
+      progress=0;
+      flap.setPointerCapture(event.pointerId);
+    });
+    flap.addEventListener('pointermove',event=>{
+      if(!origin) return;
+      const distance=Math.hypot(event.clientX-origin[0],event.clientY-origin[1]);
+      dragged ||= distance>7;
+      progress=Math.min(100,distance/card.offsetWidth*140);
+      flap.style.clipPath='inset(0 0 0 '+progress+'%)';
+    });
+    flap.addEventListener('pointerup',()=>{
+      origin=null;
+      if(progress>=65) flip();
+      else flap.style.clipPath='';
+    });
+    flap.addEventListener('pointercancel',()=>{origin=null;flap.style.clipPath='';});
+    flap.addEventListener('click',event=>{if(!dragged || event.detail===0) flip();});
+  });
+  showResult();
+  confirm.onclick=()=>{
+    if(interactive) return run(async()=>{
+      const {code,roundId,version}=room;
+      confirm.disabled=true;
+      try {
+        show(await api('/rooms/'+code+'/viewed',{count:me.cards.length,roundId,version,actionId:actionId()}));
+      } catch(error) {
+        get('private-error').textContent=error.message;
+        showResult();
+        throw error;
+      }
+    });
+    privateHand.close();
+  };
+  if(!privateHand.open) privateHand.showModal();
 }
 function handLabel(hand) {
   if (!hand) return '';
@@ -129,10 +189,10 @@ function seat(player, state) {
     node.classList.add('active-turn');
     node.prepend(make('span','','turn-ring'));
   }
-  if (player.cards.length) node.append(cards(player.cards));
+  if (player.cards.length && player.id!==state.me) node.append(cards(player.cards));
   if (!player.active && state.phase==='playing') node.append(make('small','รอรอบถัดไป'));
   if (player.outcome) node.append(make('small',outcomes[player.outcome],player.outcome));
-  const detail = handLabel(player.hand) || (state.phase === 'playing' && !player.bet && player.id !== state.dealer
+  const detail = (player.id!==state.me ? handLabel(player.hand) : '') || (state.phase === 'playing' && !player.bet && player.id !== state.dealer
     ? 'พักรอบนี้' : player.bet ? 'ลง ' + player.bet : '');
   if (detail) node.append(make('small', detail));
   if(player.id!==state.me) node.append(make('small',player.online?'ออนไลน์':'ออฟไลน์'));
@@ -152,7 +212,6 @@ function show(next) {
   if(room?.code===next.code && room.version>next.version) return;
   if(room?.code===next.code && room.version===next.version && room.players.every((p,i)=>
     p.coins===next.players[i]?.coins && p.name===next.players[i]?.name && p.online===next.players[i]?.online)) return;
-  if (room?.roundId!==next.roundId) revealed=new Set();
   if (room?.stage!==next.stage) soundNote(next.stage==='ROUND_END'?560:360);
   const previous = room;
   room = next;
@@ -168,7 +227,7 @@ function show(next) {
   const host = room.host === room.me;
   const waiting = room.phase === 'waiting';
   const playing = room.phase === 'playing';
-  const status = (stageNames[room.stage]||room.stage)+(room.round?' · รอบ '+room.round:'')
+  const status = (room.stage==='DRAW_VIEWING'?'กำลังดูไพ่ที่จั่ว':stageNames[room.stage]||room.stage)+(room.round?' · รอบ '+room.round:'')
     +(room.turn===room.me?' · ตาของคุณ':'');
   get('status').textContent = status;
   const total = room.players.reduce((sum, player) => sum + player.bet, 0);
@@ -185,16 +244,13 @@ function show(next) {
   get('seats-top').replaceChildren(...others.slice(0, columns).map(player => seat(player, room)));
   get('seats-bottom').replaceChildren(...[me, ...others.slice(columns)].map(player => seat(player, room)));
   get('mine').replaceChildren(make('strong', 'คุณมี ' + me.coins + ' เหรียญ'));
+  if(me.viewing) openHand(me,true);
+  else if(privateHand.open && privateHandKey!==room.code+':'+room.roundId+':'+me.cards.length+':false') privateHand.close();
   if(me.cards.length){
-    const squeeze=playing && room.rules.squeeze && room.stage==='CARD_VIEWING';
-    get('mine').append(cards(me.cards,squeeze));
-    if(!squeeze) get('mine').append(make('strong',handLabel(me.hand)));
-    else {
-      const open=make('button','เปิดไพ่ทันที','secondary');
-      open.type='button';
-      open.addEventListener('click',()=>get('mine').querySelectorAll('.card-flap').forEach(flap=>flap.click()));
-      get('mine').append(open);
-    }
+    const view=make('button','ดูไพ่ของฉัน','secondary');
+    view.type='button';
+    view.addEventListener('click',()=>openHand(me,me.viewing));
+    get('mine').append(view);
   }
 
   get('bet-form').hidden = !waiting || isDealer;
@@ -267,6 +323,7 @@ get('entry').addEventListener('submit', event => {
   });
 });
 function lobby() {
+  privateHand.close();
   room=null; live?.close(); live=null; get('chat-panel').hidden=true;
   get('game').hidden = true;
   get('lobby').hidden = false;
@@ -328,6 +385,7 @@ setInterval(()=>{
   if(!room) return;
   const remaining = Math.max(0, room.deadline-Date.now()-serverOffset);
   get('timer').textContent=room.deadline?'เหลือ '+Math.ceil(remaining/1000)+' วินาที':'';
+  get('private-timer').textContent=privateHandKey.endsWith(':true') ? get('timer').textContent : '';
   for(const ring of document.querySelectorAll('.turn-ring')) ring.style.setProperty('--turn-progress',Math.min(1,remaining/(room.rules.seconds*1000))*100+'%');
 },200);
 function showAccount(next) {

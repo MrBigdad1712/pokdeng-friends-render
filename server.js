@@ -128,13 +128,29 @@ function view(room, id) {
     remaining: room.deck?.length || 0, me:id, host:room.host, dealer:room.dealer, paused:Boolean(room.paused), practiceAI:Boolean(room.ai),
     chat:room.chat, timeline:room.timeline, options: optionsFor(room,id),
     players:room.players.map(player => {
-      const visible = player.id === id || room.phase === 'result';
+      const announcedPok = player.viewed === 2 && player.cards.length === 2
+        && hand(player.cards,room.rules.special).pok;
+      const visible = player.id === id || room.phase === 'result' || announcedPok;
       return { id:player.id, name:player.name, avatar:player.avatar, coins:player.coins, bet:player.bet,
         ready:Boolean(player.ready), online:player.ai || online(player.id), active:player.cards.length > 0, cards:visible ? player.cards : player.cards.map(() => null),
         hand:visible && player.cards.length ? hand(player.cards,room.rules.special) : null,
+        viewing:player.id === id && needsCardView(room,player),
         change:room.phase === 'result' ? player.change : null, outcome:room.phase === 'result' ? player.outcome : null };
     }),
   };
+}
+function needsCardView(room,player) {
+  const stage = room.paused?.stage ?? room.stage;
+  return room.rules.squeeze && !player.ai && player.cards.length > (player.viewed || 0)
+    && (stage === 'CARD_VIEWING' || (stage === 'DRAW_VIEWING' && player.cards.length === 3));
+}
+function finishViewing(room,state) {
+  if (room.stage === 'CARD_VIEWING') {
+    transition(room,'CHECK_POK');
+    const dealer=room.players.find(player=>player.id===room.dealer);
+    if (hand(dealer.cards,room.rules.special).pok) return settle(room,state);
+  }
+  advance(room,state);
 }
 function optionsFor(room, id) {
   const player=room.players.find(item=>item.id===id);
@@ -186,22 +202,24 @@ function advance(room,state) {
   } else settle(room,state);
 }
 function finishChoice(room,state,player,choice) {
+  const drawn=[];
   player.choice=choice;
   player.done=true;
   if (room.stage==='PLAYER_TURN' && room.rules.turnMode==='parallel') {
     const others=room.players.filter(item=>item.id!==room.dealer && item.cards.length);
     if (others.some(item=>!item.done)) return;
-    for (const item of others) if (item.choice==='draw') item.cards.push(room.deck.pop());
-  } else if (choice==='draw') player.cards.push(room.deck.pop());
-  advance(room,state);
+    for (const item of others) if (item.choice==='draw') drawn.push(item);
+  } else if (choice==='draw') drawn.push(player);
+  for (const item of drawn) item.cards.push(room.deck.pop());
+  if (room.rules.squeeze && drawn.some(item=>!item.ai)) {
+    room.turn=null;
+    transition(room,'DRAW_VIEWING',12000);
+  } else advance(room,state);
 }
 function tick(room,state) {
   if (room.paused || !room.deadline || room.deadline>Date.now()) return false;
-  if (room.stage==='CARD_VIEWING') {
-    transition(room,'CHECK_POK');
-    const dealer=room.players.find(player=>player.id===room.dealer);
-    if (hand(dealer.cards,room.rules.special).pok) settle(room,state);
-    else advance(room,state);
+  if (room.stage==='CARD_VIEWING' || room.stage==='DRAW_VIEWING') {
+    finishViewing(room,state);
   } else {
     const pending=room.players.filter(player=>!player.done && player.cards.length
       && (room.turn ? player.id===room.turn : player.id!==room.dealer));
@@ -261,14 +279,14 @@ function startRound(room,state) {
   transition(room,'SHUFFLING');
   room.deck=makeDeck();
   const seats=room.players.filter(item=>seated.has(item.id));
-  for (const item of room.players) Object.assign(item,{cards:[],done:!seated.has(item.id),change:0,choice:null,outcome:null});
+  for (const item of room.players) Object.assign(item,{cards:[],viewed:0,done:!seated.has(item.id),change:0,choice:null,outcome:null});
   transition(room,'DEALING');
   for (let pass=0;pass<2;pass++) for (const item of seats) item.cards.push(room.deck.pop());
   for (const item of seats) {
     item.done=hand(item.cards,room.rules.special).pok;
     item.lastPlayed=room.round;
   }
-  transition(room,'CARD_VIEWING',room.rules.animation==='off' ? 50 : room.rules.animation==='fast' ? 2000 : 5000);
+  transition(room,'CARD_VIEWING',room.rules.squeeze ? 15000 : room.rules.animation==='off' ? 50 : room.rules.animation==='fast' ? 2000 : 5000);
 }
 function move(room,user,action,data,state) {
   const player=room.players.find(item=>item.id===user.id);
@@ -277,7 +295,7 @@ function move(room,user,action,data,state) {
   if (typeof data?.actionId!=='string' || !/^[a-zA-Z0-9-]{12,64}$/.test(data.actionId)) fail('รหัสคำสั่งไม่ถูกต้อง');
   if (room.actions[data.actionId]?.user === user.id) return;
   if (data.roundId!==room.roundId || data.version!==room.version) {
-    if (!(room.rules.turnMode==='parallel' && ['draw','stand'].includes(action) && data.roundId===room.roundId && room.stage==='PLAYER_TURN')) fail('สถานะโต๊ะเปลี่ยนแล้ว ลองอีกครั้ง',409);
+    if (!(data.roundId===room.roundId && (action==='viewed' || (room.rules.turnMode==='parallel' && ['draw','stand'].includes(action) && room.stage==='PLAYER_TURN')))) fail('สถานะโต๊ะเปลี่ยนแล้ว ลองอีกครั้ง',409);
   }
   const risk=room.rules.special ? 5 : 3;
   if (action==='chat') {
@@ -302,7 +320,11 @@ function move(room,user,action,data,state) {
     if ((!host && player!==dealer) || room.phase!=='playing') fail('ยกเลิกรอบไม่ได้',403);
     prepare(room,false);
   } else if (room.paused) fail('พักเกมอยู่',409);
-  else if (action==='draw' || action==='stand') {
+  else if (action==='viewed') {
+    if (data.count!==player.cards.length || !needsCardView(room,player)) return;
+    player.viewed=data.count;
+    if (!room.players.some(item=>needsCardView(room,item))) finishViewing(room,state);
+  } else if (action==='draw' || action==='stand') {
     if ((room.deadline && room.deadline<=Date.now()) || !optionsFor(room,user.id)[action]) fail('ตอนนี้ใช้คำสั่งนี้ไม่ได้',409);
     finishChoice(room,state,player,action);
   } else {
@@ -507,7 +529,7 @@ const server = createServer(async (req, res) => {
       });
       return send(res, result, 201);
     }
-    const route = path.match(/^\/api\/rooms\/(\d{6})(?:\/(join|draw|stand|start|reset|limit|bet|request|dealer|prepare|settings|ready|chat|pause|host|kick|qr))?$/);
+    const route = path.match(/^\/api\/rooms\/(\d{6})(?:\/(join|draw|stand|viewed|start|reset|limit|bet|request|dealer|prepare|settings|ready|chat|pause|host|kick|qr))?$/);
     if (!route) fail('ไม่พบหน้านี้', 404);
     const [, code, action] = route;
     function access(state) {

@@ -81,7 +81,15 @@ test('online room, private cards, timed turns, 17 active seats, idempotency and 
     const guest=await status(1);
     assert(guest.players[0].cards.every(card=>card===null));
     const own=guest.players[1].cards;
-    await setTimeout(900);
+    assert.equal(guest.players[1].viewing,true);
+    await change(1,'viewed',{count:3});
+    assert.equal(state.players[1].viewing,true);
+    await change(1,'viewed',{count:2});
+    assert.equal(state.players[1].viewing,false);
+    assert.equal((await status(0)).players[1].cards.some(Boolean),guest.players[1].hand.pok === true);
+    for(let i=0;i<17;i++) {
+      if(i!==1) await change(i,'viewed',{count:2});
+    }
     state=await status();
     if(state.phase==='playing'){
       const notTurn=state.players.findIndex(p=>p.active && p.id!==state.turn);
@@ -95,7 +103,15 @@ test('online room, private cards, timed turns, 17 active seats, idempotency and 
       const current=state.players.findIndex(p=>p.id===state.turn);
       if(current<0) { await setTimeout(900); state=await status(); continue; }
       const personal=await status(current);
-      if(personal.options.draw) await change(current,'draw');
+      if(personal.options.draw) {
+        await change(current,'draw');
+        assert.equal(state.stage,'DRAW_VIEWING');
+        assert.equal(state.players[current].viewing,true);
+        assert.equal(state.players[current].cards.length,3);
+        const observer=(current+1)%20;
+        assert.deepEqual((await status(observer)).players[current].cards,[null,null,null]);
+        await change(current,'viewed',{count:3});
+      }
       else await change(current,'stand');
     }
     const dealt=state.players.flatMap(p=>p.cards);
@@ -104,7 +120,7 @@ test('online room, private cards, timed turns, 17 active seats, idempotency and 
     assert.deepEqual(state.players[1].cards.slice(0,2),own);
     assert(state.players.every(p=>p.coins===500));
     await change(0,'prepare');
-    await change(0,'settings',{rules:{...state.rules,mode:'normal',seats:20,active:2}});
+    await change(0,'settings',{rules:{...state.rules,squeeze:false,mode:'normal',seats:20,active:2}});
     for(let attempt=0;attempt<12;attempt++){
       if(state.phase==='result') await change(0,'prepare');
       await change(1,'bet',{amount:7});
