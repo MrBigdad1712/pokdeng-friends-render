@@ -26,6 +26,9 @@ const effectOptions={
   party:['🎉','✨','ฉลอง'], flower:['🌼','🌸','ส่งดอกไม้'],
 };
 const effectDialog=get('effect-dialog');
+const summaryDialog=get('round-summary');
+let summaryKey='';
+const coinNumber=new Intl.NumberFormat('th-TH');
 const seenEffects=new Map();
 let sendingEffect=false;
 function renderEffects(effects, state) {
@@ -39,7 +42,7 @@ function renderEffects(effects, state) {
     const layer=make('div','','table-effect');
     layer.dataset.kind=effect.kind;
     layer.dataset.motion=state.rules.animation;
-    const modal=[privateHand,effectDialog,get('details-modal')].find(dialog=>dialog.open);
+    const modal=[summaryDialog,privateHand,effectDialog,get('details-modal')].find(dialog=>dialog.open);
     const seatRect=id=>[...document.querySelectorAll('.seat')].find(seat=>seat.dataset.player===id)?.getBoundingClientRect();
     const table=get('table-scroll').getBoundingClientRect();
     const clamp=(value,min,max)=>Math.max(min,Math.min(value,max));
@@ -261,6 +264,32 @@ function handLabel(hand) {
   return (hand.type==='normal' ? hand.points+' แต้ม' : hand.label+' · '+hand.points+' แต้ม')
     + (hand.multiplier > 1 ? ' · ' + hand.multiplier + ' เด้ง' : '');
 }
+function openSummary(state) {
+  const key=state.code+':'+state.roundId;
+  if(summaryKey!==key || !summaryDialog.open) {
+    const priority=player=>player.id===state.dealer ? 0 : player.id===state.me ? 1 : 2;
+    const players=state.players.filter(player=>player.hand && player.cards.length)
+      .sort((a,b)=>priority(a)-priority(b));
+    get('summary-title').textContent='สรุปรอบ '+state.round;
+    get('summary-players').replaceChildren(...players.map(player=>{
+      const row=make('li','','summary-player');
+      const roles=[player.id===state.dealer?'เจ้ามือ':'',player.id===state.me?'คุณ':''].filter(Boolean);
+      const name=player.name+(roles.length?' · '+roles.join(' · '):'');
+      const identity=make('div','','summary-identity');
+      identity.append(make('strong',name),make('span',handLabel(player.hand)+(player.outcome?' · '+outcomes[player.outcome]:'')));
+      const change=player.change||0;
+      const total=(change>0?'+':change<0?'−':'')+coinNumber.format(Math.abs(change));
+      const delta=make('div','','summary-delta');
+      delta.dataset.result=change>0?'gain':change<0?'loss':'even';
+      delta.append(make('strong',total),make('small','เหรียญ'));
+      row.append(identity,cards(player.cards),delta);
+      return row;
+    }));
+  }
+  summaryKey=key;
+  if(!summaryDialog.open) summaryDialog.showModal();
+}
+get('summary-close').onclick=()=>summaryDialog.close();
 function submitMove(name, data = {}) {
   return run(async () => {
     const { code, roundId, version } = room;
@@ -445,6 +474,7 @@ function show(next) {
   const host = room.host === room.me;
   const waiting = room.phase === 'waiting';
   const playing = room.phase === 'playing';
+  if(playing && summaryDialog.open) summaryDialog.close();
   const status = (room.stage==='DRAW_VIEWING'?'กำลังดูไพ่ที่จั่ว':stageNames[room.stage]||room.stage)+(room.round?' · รอบ '+room.round:'')
     +(room.turn===room.me?' · ตาของคุณ':'');
   get('status').textContent = status;
@@ -489,6 +519,13 @@ function show(next) {
   const actions = get('actions');
   actions.replaceChildren();
   renderTurn(me);
+  if(room.phase==='result') {
+    const summary=make('button','ดูสรุปรอบ','secondary');
+    summary.type='button';
+    summary.onclick=()=>openSummary(room);
+    actions.append(summary);
+    if(summaryKey!==room.code+':'+room.roundId) openSummary(room);
+  }
   if (playing) {
     if (me.active && !me.viewing && !room.options.draw && !room.options.stand && !room.paused) {
       const current=room.players.find(player=>player.id===room.turn);
@@ -552,6 +589,7 @@ get('entry').addEventListener('submit', event => {
   });
 });
 function lobby() {
+  summaryDialog.close();
   pendingBet=null;
   get('turn-panel').hidden=true;
   turnKey='';
