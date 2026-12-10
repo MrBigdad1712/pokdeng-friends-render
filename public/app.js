@@ -182,6 +182,24 @@ function cards(items) {
 }
 const privateHand=get('private-hand');
 privateHand.addEventListener('cancel',event=>event.preventDefault());
+function peelMask(dx,dy,progress) {
+  const corners=[[0,0],[100,0],[100,100],[0,100]];
+  const projections=corners.map(([x,y])=>x*dx+y*dy);
+  const min=Math.min(...projections), max=Math.max(...projections);
+  const edge=min+(max-min)*progress;
+  const polygon=[];
+  corners.forEach(([x,y],index)=>{
+    const next=(index+1)%corners.length;
+    const from=projections[index]-edge, to=projections[next]-edge;
+    if(from>=0) polygon.push([x,y]);
+    if((from<0)!==(to<0)){
+      const fraction=from/(from-to);
+      const [nx,ny]=corners[next];
+      polygon.push([x+(nx-x)*fraction,y+(ny-y)*fraction]);
+    }
+  });
+  return 'polygon('+polygon.map(([x,y])=>x+'% '+y+'%').join(',')+')';
+}
 function openHand(me,interactive) {
   const key=room.code+':'+room.roundId+':'+me.cards.length+':'+interactive;
   if(privateHand.open && privateHandKey===key) return;
@@ -197,7 +215,7 @@ function openHand(me,interactive) {
   const covered=new Set();
   const showResult=()=>{
     confirm.disabled=covered.size>0;
-    result.textContent=covered.size?'ลากตามมุมไพ่ หรือแตะเพื่อเปิด':handLabel(me.hand);
+    result.textContent=covered.size?'ลากแง้มได้ทุกทิศ หรือแตะเพื่อเปิด':handLabel(me.hand);
   };
   [...row.children].forEach((card,index)=>{
     if(!interactive || (me.cards.length===3 && index<2)) return;
@@ -231,14 +249,16 @@ function openHand(me,interactive) {
     });
     flap.addEventListener('pointermove',event=>{
       if(!origin) return;
-      const distance=Math.hypot(event.clientX-origin[0],event.clientY-origin[1]);
-      dragged ||= distance>7;
-      progress=Math.min(100,distance/card.offsetWidth*140);
-      flap.style.clipPath='inset(0 0 0 '+progress+'%)';
+      const x=event.clientX-origin[0], y=event.clientY-origin[1];
+      dragged ||= Math.hypot(x,y)>7;
+      if(!dragged) return;
+      const dx=x/card.offsetWidth, dy=y/card.offsetHeight;
+      progress=Math.min(1,Math.hypot(dx,dy)*1.45);
+      flap.style.clipPath=peelMask(dx,dy,progress);
     });
     flap.addEventListener('pointerup',()=>{
       origin=null;
-      if(progress>=65) flip();
+      if(progress>=.68) flip();
       else flap.style.clipPath='';
     });
     flap.addEventListener('pointercancel',()=>{origin=null;flap.style.clipPath='';});
@@ -495,6 +515,31 @@ function renderTurn(me) {
   panel.hidden=false;
   if(!navigator.vibrate?.([110,65,110])) soundNote(740);
 }
+function renderPreselection() {
+  const panel=get('preselect-panel');
+  const {draw,stand,choice}=room.preselect||{};
+  panel.hidden=!draw && !stand;
+  if(panel.hidden) return;
+  const actions=get('preselect-actions');
+  actions.replaceChildren();
+  for(const [value,label,allowed] of [['draw','จั่ว 1 ใบ',draw],['stand','อยู่',stand]]) {
+    if(!allowed) continue;
+    const button=make('button',label,'secondary');
+    button.type='button';
+    button.setAttribute('aria-pressed',String(choice===value));
+    button.onclick=()=>submitMove('preselect',{choice:choice===value?null:value});
+    actions.append(button);
+  }
+  if(choice){
+    const clear=make('button','ยกเลิก','text');
+    clear.type='button';
+    clear.onclick=()=>submitMove('preselect',{choice:null});
+    actions.append(clear);
+  }
+  get('preselect-status').textContent=choice
+    ? (choice==='draw'?'จะจั่ว 1 ใบ':'จะอยู่')+'ให้อัตโนมัติเมื่อถึงตา'
+    : 'เลือกตอนนี้ หรือรอกดเมื่อถึงตาคุณ';
+}
 function show(next) {
   serverOffset=next.now-Date.now();
   if(room?.code===next.code && room.version>next.version) return;
@@ -569,6 +614,7 @@ function show(next) {
   const actions = get('actions');
   actions.replaceChildren();
   renderTurn(me);
+  renderPreselection();
   const revealing=showDealerReveal(room,dealer);
   if(room.phase==='result') {
     const summary=make('button','ดูสรุปรอบ','secondary');

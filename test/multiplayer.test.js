@@ -113,6 +113,7 @@ test('online room, private cards, timed turns, 17 active seats, idempotency and 
       if(i!==1) await change(i,'viewed',{count:2});
     }
     state=await status();
+    let preselectedDealer=false;
     if(state.phase==='playing'){
       const notTurn=state.players.findIndex(p=>p.active && p.id!==state.turn);
       await change(notTurn,'draw',{},409);
@@ -120,10 +121,21 @@ test('online room, private cards, timed turns, 17 active seats, idempotency and 
       assert.equal(state.stage,'PAUSED');
       await change(0,'pause');
       assert.equal(state.phase,'playing');
+      if(state.stage==='PLAYER_TURN') {
+        assert.equal(state.preselect.stand,true);
+        await change(0,'preselect',{choice:'stand'});
+        assert.equal(state.preselect.choice,'stand');
+        assert.equal((await status(1)).preselect.choice ?? null,null);
+        await change(0,'preselect',{choice:null});
+        assert.equal(state.preselect.choice,null);
+        await change(0,'preselect',{choice:'stand'});
+        preselectedDealer=true;
+      }
     }
     while(state.phase==='playing'){
       const current=state.players.findIndex(p=>p.id===state.turn);
       if(current<0) { await setTimeout(900); state=await status(); continue; }
+      if(preselectedDealer) assert.notEqual(current,0);
       const personal=await status(current);
       if(personal.options.draw) {
         await change(current,'draw');
@@ -147,6 +159,7 @@ test('online room, private cards, timed turns, 17 active seats, idempotency and 
     assert.equal(new Set(dealt.map(card=>card.id)).size,dealt.length);
     assert.deepEqual(state.players[1].cards.slice(0,2),own);
     assert(state.players.every(p=>p.coins===500));
+    if(preselectedDealer) assert.equal((await req('/api/history',users[0])).data.history[0].choice,'stand');
     await change(0,'prepare');
     await change(0,'settings',{rules:{...state.rules,squeeze:false,mode:'normal',seats:20,active:2}});
     for(let attempt=0;attempt<12;attempt++){

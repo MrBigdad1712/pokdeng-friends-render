@@ -283,3 +283,8 @@ body:has(#turn-panel:not([hidden])){padding-bottom:220px}
 #felt[data-motion=fast] #dealer-reveal-cards .card{animation-duration:.34s}
 @keyframes dealer-card-flip{from{opacity:0;transform:translateY(-14px) rotateY(90deg) scale(.87)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){#felt[data-stage=ROUND_END] #dealer-reveal-cards .card{animation:none}}
+
+#preselect-panel{max-width:390px;margin:12px auto;padding:10px;border:1px solid #c7d4bb;border-radius:14px;background:#f2f7ea;text-align:center}
+#preselect-actions{display:flex;justify-content:center;gap:7px;flex-wrap:wrap;margin:5px 0}
+#preselect-actions button[aria-pressed=true]{background:#227058;color:#fff;border-color:#185943}
+#preselect-status{font-size:.92rem}
