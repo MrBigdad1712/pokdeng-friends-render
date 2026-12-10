@@ -90,7 +90,7 @@ test('online room, private cards, timed turns, 17 active seats, idempotency and 
     await change(0,'settings',{rules:{...state.rules,seconds:5,animation:'off',mode:'practice'}});
     for(let i=1;i<20;i++) await change(i,'bet',{amount:1});
     await change(0,'start');
-    assert.equal(state.stage,'CARD_VIEWING');
+    assert(['CARD_VIEWING','PLAYER_TURN'].includes(state.stage));
     assert.equal(Boolean(state.deadline),false);
     assert.equal(state.players.filter(p=>p.active).length,17);
     assert.equal(state.remaining,18);
@@ -103,6 +103,11 @@ test('online room, private cards, timed turns, 17 active seats, idempotency and 
     assert.equal(state.players[1].viewing,true);
     await change(1,'viewed',{count:2});
     assert.equal(state.players[1].viewing,false);
+    if(state.stage==='PLAYER_TURN' && state.turn===state.players[1].id) {
+      assert.equal(state.options.draw,true);
+      assert.equal((await status(2)).players[2].viewing,true);
+      assert(state.deadline>Date.now());
+    }
     assert.equal((await status(0)).players[1].cards.some(Boolean),guest.players[1].hand.pok === true);
     for(let i=0;i<17;i++) {
       if(i!==1) await change(i,'viewed',{count:2});

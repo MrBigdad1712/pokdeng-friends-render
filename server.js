@@ -70,6 +70,7 @@ function syncWallets(room, state) {
 const assets = new Map([
   ['/', 'index.html', 'text/html'], ['/style.css', 'style.css', 'text/css'], ['/app.js', 'app.js', 'text/javascript'],
   ['/table-banner.webp', 'table-banner.webp', 'image/webp'],
+  ['/card-portraits.webp', 'card-portraits.webp', 'image/webp'],
 ].map(([path, file, type]) => [path, [readFileSync(new URL('./public/' + file, import.meta.url)), type]]));
 const effects = new Map();
 const effectKinds = new Set(['boom','bonk','egg','hearts','party','flower']);
@@ -148,14 +149,15 @@ function view(room, id) {
         ready:Boolean(player.ready), online:player.ai || online(player.id), active:player.cards.length > 0, cards:visible ? player.cards : player.cards.map(() => null),
         hand:visible && player.cards.length ? hand(player.cards,room.rules.special) : null,
         viewing:player.id === id && needsCardView(room,player),
+        viewed:player.id === id ? player.viewed || 0 : undefined,
         change:room.phase === 'result' ? player.change : null, outcome:room.phase === 'result' ? player.outcome : null };
     }),
   };
 }
 function needsCardView(room,player) {
   const stage = room.paused?.stage ?? room.stage;
-  return room.rules.squeeze && !player.ai && player.cards.length > (player.viewed || 0)
-    && (stage === 'CARD_VIEWING' || (stage === 'DRAW_VIEWING' && player.cards.length === 3));
+  return room.phase==='playing' && room.rules.squeeze && !player.ai && player.cards.length > (player.viewed || 0)
+    && (player.cards.length===2 || stage==='DRAW_VIEWING');
 }
 function finishViewing(room,state) {
   if (room.stage === 'CARD_VIEWING') {
@@ -167,10 +169,17 @@ function finishViewing(room,state) {
 }
 function optionsFor(room, id) {
   const player=room.players.find(item=>item.id===id);
-  if (!player || player.done || room.paused || room.phase!=='playing' || !player.cards.length) return {};
+  if (!player || player.done || room.paused || room.phase!=='playing' || !player.cards.length || needsCardView(room,player)) return {};
   const allowed = room.stage === 'DEALER_TURN' ? id === room.dealer
     : room.stage === 'PLAYER_TURN' && id !== room.dealer && (room.rules.turnMode === 'parallel' || room.turn === id);
   return allowed ? { draw:drawAllowed(player.cards,room.rules) && room.deck.length>0, stand:!mustDraw(player.cards,room.rules) } : {};
+}
+function startTurnClock(room) {
+  const pending=room.players.filter(player=>!player.done && player.cards.length
+    && (room.turn ? player.id===room.turn : player.id!==room.dealer));
+  if (pending.length && !pending.some(player=>needsCardView(room,player))) {
+    room.deadline=Date.now()+(pending[0].ai ? 650 : room.rules.seconds*1000);
+  }
 }
 function settle(room,state) {
   transition(room,'REVEAL');
@@ -208,11 +217,14 @@ function advance(room,state) {
   room.turn=null;
   if (pending.length) {
     room.turn=room.rules.turnMode==='parallel' ? null : pending[0].id;
-    transition(room,'PLAYER_TURN',room.rules.seconds*1000);
+    transition(room,'PLAYER_TURN');
+    startTurnClock(room);
   } else if (!dealer.done) {
     room.turn=dealer.id;
-    transition(room,'DEALER_TURN',dealer.ai ? 650 : room.rules.seconds*1000);
-  } else settle(room,state);
+    transition(room,'DEALER_TURN');
+    startTurnClock(room);
+  } else if (room.players.some(player=>needsCardView(room,player))) transition(room,'CARD_VIEWING');
+  else settle(room,state);
 }
 function finishChoice(room,state,player,choice) {
   const drawn=[];
@@ -300,7 +312,8 @@ function startRound(room,state) {
     item.lastPlayed=room.round;
   }
   const previewDelay=room.rules.animation==='off' ? 50 : room.rules.animation==='fast' ? 2000 : 5000;
-  transition(room,'CARD_VIEWING',room.rules.squeeze ? 0 : previewDelay);
+  if (room.rules.squeeze && !dealer.done) advance(room,state);
+  else transition(room,'CARD_VIEWING',room.rules.squeeze ? 0 : previewDelay);
 }
 function move(room,user,action,data,state) {
   const player=room.players.find(item=>item.id===user.id);
@@ -309,7 +322,7 @@ function move(room,user,action,data,state) {
   if (typeof data?.actionId!=='string' || !/^[a-zA-Z0-9-]{12,64}$/.test(data.actionId)) fail('รหัสคำสั่งไม่ถูกต้อง');
   if (room.actions[data.actionId]?.user === user.id) return;
   if (data.roundId!==room.roundId || data.version!==room.version) {
-    if (!(data.roundId===room.roundId && (action==='viewed' || (room.rules.turnMode==='parallel' && ['draw','stand'].includes(action) && room.stage==='PLAYER_TURN')))) fail('สถานะโต๊ะเปลี่ยนแล้ว ลองอีกครั้ง',409);
+    if (!(data.roundId===room.roundId && ['viewed','draw','stand'].includes(action))) fail('สถานะโต๊ะเปลี่ยนแล้ว ลองอีกครั้ง',409);
   }
   const risk=room.rules.special ? 5 : 3;
   if (action==='chat') {
@@ -337,7 +350,9 @@ function move(room,user,action,data,state) {
   else if (action==='viewed') {
     if (data.count!==player.cards.length || !needsCardView(room,player)) return;
     player.viewed=data.count;
-    if (!room.players.some(item=>needsCardView(room,item))) finishViewing(room,state);
+    if (room.stage==='CARD_VIEWING' && !room.players.some(item=>needsCardView(room,item))) finishViewing(room,state);
+    if (room.stage==='DRAW_VIEWING' && !room.players.some(item=>item.cards.length===3 && needsCardView(room,item))) finishViewing(room,state);
+    if (!room.deadline && ['PLAYER_TURN','DEALER_TURN'].includes(room.stage)) startTurnClock(room);
   } else if (action==='draw' || action==='stand') {
     if ((room.deadline && room.deadline<=Date.now()) || !optionsFor(room,user.id)[action]) fail('ตอนนี้ใช้คำสั่งนี้ไม่ได้',409);
     finishChoice(room,state,player,action);

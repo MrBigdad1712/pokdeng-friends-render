@@ -150,9 +150,14 @@ function cards(items) {
       card.classList.add('hidden-card');
       card.setAttribute('aria-label', 'ไพ่คว่ำ');
     } else {
-      card.textContent = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'][item.rank - 1];
+      const rank=['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'][item.rank - 1];
+      const suit={ H: '♥', D: '♦', S: '♠', C: '♣' }[item.suit];
       if ('HD'.includes(item.suit)) card.classList.add('red');
-      card.append(make('span', { H: '♥', D: '♦', S: '♠', C: '♣' }[item.suit]));
+      card.dataset.suit=item.suit;
+      card.classList.add('portrait-card');
+      const portrait=make('div','','card-portrait');
+      portrait.setAttribute('aria-hidden','true');
+      card.append(portrait,make('div',rank+suit,'card-index'));
     }
     row.append(card);
   }
@@ -170,7 +175,7 @@ function openHand(me,interactive) {
   get('private-cards').replaceChildren(row);
   const confirm=get('private-confirm');
   get('private-error').textContent='';
-  confirm.textContent=interactive?'ดูครบแล้ว':'กลับไปที่โต๊ะ';
+  confirm.textContent=interactive?'เปิดครบแล้ว · กลับโต๊ะ':'กลับไปที่โต๊ะ';
   const result=get('private-result');
   const covered=new Set();
   const showResult=()=>{
@@ -271,10 +276,15 @@ function seat(player, state) {
     node.classList.add('active-turn');
     node.prepend(make('span','','turn-ring'));
   }
-  if (player.cards.length && player.id!==state.me) node.append(cards(player.cards));
+  if (player.cards.length) {
+    const shown=player.id===state.me && player.viewing
+      ? player.cards.map((card,index)=>index<player.viewed ? card : null)
+      : player.cards;
+    node.append(cards(shown));
+  }
   if (!player.active && state.phase==='playing') node.append(make('small','รอรอบถัดไป'));
   if (player.outcome) node.append(make('small',outcomes[player.outcome],player.outcome));
-  const detail = (player.id!==state.me ? handLabel(player.hand) : '') || (state.phase === 'playing' && !player.bet && player.id !== state.dealer
+  const detail = (!player.viewing ? handLabel(player.hand) : '') || (state.phase === 'playing' && !player.bet && player.id !== state.dealer
     ? 'พักรอบนี้' : player.bet ? 'ลง ' + player.bet : '');
   if (detail) node.append(make('small', detail));
   if(player.id!==state.me) node.append(make('small',player.online?'ออนไลน์':'ออฟไลน์'));
@@ -355,6 +365,14 @@ function show(next) {
   if (playing) {
     if (room.options.draw) actions.append(action('จั่ว 1 ใบ','draw'));
     if (room.options.stand) actions.append(action('อยู่','stand',true));
+    if (me.active && !me.viewing && !room.options.draw && !room.options.stand && !room.paused) {
+      const current=room.players.find(player=>player.id===room.turn);
+      const wait=me.hand?.pok ? 'ได้ป๊อกแล้ว รอเปิดผล'
+        : me.cards.length===3 ? 'จั่วแล้ว รอเปิดผล'
+        : current && current.id!==me.id ? 'รอตาของ '+current.name
+        : 'รอคนอื่นเปิดไพ่หรือเลือกให้ครบ';
+      actions.append(make('p',wait,'turn-hint'));
+    }
     if (host || isDealer) actions.append(action('ยกเลิกรอบนี้','reset',true));
   } else if (isDealer || host) {
     if (waiting) actions.append(action('แจกไพ่','start',false,!total||room.paused));
