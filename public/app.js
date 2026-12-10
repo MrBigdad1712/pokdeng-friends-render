@@ -18,6 +18,7 @@ let privateHandKey='';
 let turnKey='';
 let betDraft=0;
 let chipDrag;
+let pendingBet;
 let muted=new Set();
 const effectOptions={
   boom:['💣','💥','ระเบิดปุ้ง'], bonk:['🔨','⭐','โป๊กด้วยค้อนการ์ตูน'],
@@ -316,13 +317,50 @@ function renderBet() {
   betDraft=Math.min(betDraft,limit);
   get('bet-total').textContent=betDraft+' / '+limit+' เหรียญ';
   get('table-bet').textContent=betDraft+' เหรียญ';
-  get('confirm-bet').disabled=betDraft===me.bet;
+  get('clear-bet').disabled=betDraft===0;
   for(const chip of get('chip-tray').children) chip.disabled=Number(chip.value)>limit-betDraft;
 }
 function addChip(value) {
   if(get('bet-form').hidden || !room) return;
   betDraft+=value;
   renderBet();
+  saveBet();
+}
+async function saveBet() {
+  if(pendingBet || !room || get('bet-form').hidden) return;
+  const {code,roundId}=room;
+  const job={};
+  pendingBet=job;
+  const current=()=>pendingBet===job && room?.code===code && room.roundId===roundId && room.phase==='waiting';
+  const status=get('bet-status');
+  status.textContent='กำลังลงชิป…';
+  try {
+    while(current() && room.players.find(player=>player.id===room.me).bet!==betDraft) {
+      const amount=betDraft;
+      try {
+        const next=await api('/rooms/'+code+'/bet',{amount,roundId,version:room.version,actionId:actionId()});
+        if(current()) show(next);
+      } catch(error) {
+        if(error.status!==409 || !current()) throw error;
+        const latest=await api('/rooms/'+code);
+        if(!current()) return;
+        show(latest);
+        if(current() && room.players.find(player=>player.id===room.me).bet!==betDraft) {
+          const next=await api('/rooms/'+code+'/bet',{amount:betDraft,roundId,version:room.version,actionId:actionId()});
+          if(current()) show(next);
+        }
+      }
+    }
+    if(current()) status.textContent='ลงชิปแล้ว '+betDraft+' เหรียญ';
+  } catch(error) {
+    if(current()){
+      betDraft=room.players.find(player=>player.id===room.me).bet;
+      renderBet();
+      status.textContent=error.message || 'ลงชิปไม่สำเร็จ';
+    }
+  } finally {
+    if(pendingBet===job) pendingBet=null;
+  }
 }
 for(const value of [1,2,5,10,20]) {
   const chip=make('button',String(value),'bet-chip chip-'+value);
@@ -363,6 +401,7 @@ for(const value of [1,2,5,10,20]) {
 get('clear-bet').onclick=()=>{
   betDraft=0;
   renderBet();
+  saveBet();
 };
 function renderTurn(me) {
   const panel=get('turn-panel');
@@ -381,7 +420,7 @@ function renderTurn(me) {
   if(room.options.draw) choices.append(action('จั่ว 1 ใบ','draw'));
   if(room.options.stand) choices.append(action('อยู่','stand',true));
   panel.hidden=false;
-  navigator.vibrate?.([110,65,110]);
+  if(!navigator.vibrate?.([110,65,110])) soundNote(740);
 }
 function show(next) {
   serverOffset=next.now-Date.now();
@@ -436,11 +475,13 @@ function show(next) {
   get('chip-drop').hidden = !waiting || isDealer;
   get('limit-form').hidden = !waiting || !isDealer;
   if (previous?.code !== room.code || previous.phase !== room.phase || previous.dealer !== room.dealer) {
+    pendingBet=null;
+    get('bet-status').textContent='';
     delete get('limit').dataset.saved;
   }
   if (waiting) {
     if(!previous || previous.code!==room.code || previous.phase!==room.phase || previous.dealer!==room.dealer
-      || previous.players.find(player=>player.id===room.me)?.bet!==me.bet) betDraft=me.bet;
+      || (!pendingBet && previous.players.find(player=>player.id===room.me)?.bet!==me.bet)) betDraft=me.bet;
     if(!isDealer) renderBet();
     setInput('limit', room.limit, cap(me));
   }
@@ -482,7 +523,6 @@ function show(next) {
 }
 get('bet-form').addEventListener('submit', event => {
   event.preventDefault();
-  submitMove('bet', { amount: betDraft });
 });
 get('limit-form').addEventListener('submit', event => {
   event.preventDefault();
@@ -512,6 +552,7 @@ get('entry').addEventListener('submit', event => {
   });
 });
 function lobby() {
+  pendingBet=null;
   get('turn-panel').hidden=true;
   turnKey='';
   privateHand.close();

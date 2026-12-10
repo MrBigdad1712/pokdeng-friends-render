@@ -182,7 +182,8 @@ body:has(#turn-panel:not([hidden])){padding-bottom:220px}
 #chip-drop{width:max-content;max-width:100%;margin:3px auto;padding:4px 12px;border:2px dashed #26664c;border-radius:14px;color:#123d2d;background:#ffffff45;font-weight:750}
 #chip-drop.chip-over{background:#fff2bb;border-style:solid}
 #chip-drop strong{margin-inline-start:7px}
-#bet-form .join{grid-template-columns:1fr 1.4fr}
+.bet-status-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#bet-status{color:var(--jade);font-size:.9rem}
 #mine{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap}
 @media(max-width:650px){
   main{width:calc(100% - 16px);padding-top:11px}
