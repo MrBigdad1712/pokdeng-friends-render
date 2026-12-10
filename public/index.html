@@ -34,12 +34,15 @@
 </form><div id="lobby-list"></div>
 </section>
 <section id="game" hidden>
-<div class="room-head"><div><button class="text" id="back" type="button">‹ หน้าหลัก</button><h1>ห้อง <span id="room-code"></span></h1></div><div class="room-tools"><button class="secondary" id="share" type="button">แชร์ลิงก์</button><button class="secondary" id="qr" type="button">QR</button><button class="secondary" id="room-settings" type="button">กติกา</button></div></div>
+<div class="room-head">
+<div class="room-identity"><button class="text" id="back" type="button">‹ หน้าหลัก</button><h1 id="room-name-title"></h1><p>ห้อง <strong id="room-code"></strong></p></div>
+<div class="room-tools"><button class="secondary" id="share" type="button">แชร์ลิงก์</button><button class="secondary" id="qr" type="button">QR</button><button class="secondary" id="room-settings" type="button">กติกา</button></div>
+</div>
 <div id="table-scroll" class="table-scroll" tabindex="0" aria-label="โต๊ะไพ่ เลื่อนดูที่นั่งได้">
 <div class="felt" id="felt">
 <div class="seats" id="seats-top"></div>
 <div class="felt-center">
-<div class="suits" aria-hidden="true">♠ <span>♥</span> <span>♦</span> ♣</div>
+<div class="table-medallion" aria-hidden="true">♠</div>
 <p id="status" aria-live="polite"></p>
 <div id="table-info"></div><div id="timer" aria-label="เวลาที่เหลือ"></div>
 <div id="chip-drop" hidden>วางชิปตรงนี้ <strong id="table-bet"></strong></div>

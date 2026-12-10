@@ -306,13 +306,24 @@ function action(label, name, secondary = false, disabled = false) {
 function seat(player, state) {
   const node = make('div', '', 'seat');
   node.dataset.player=player.id;
-  if (player.id === state.me) node.classList.add('is-me');
-  if (player.id === state.dealer) node.classList.add('is-dealer');
-  const role = (player.id === state.me ? ' · คุณ' : '') + (player.id === state.dealer ? ' · เจ้า' : '');
-  const name = make('strong', (player.avatar||'♠')+' '+player.name+role);
-  name.title = player.name + role;
-  const delta = player.change ? ' (' + (player.change > 0 ? '+' : '') + player.change + ')' : '';
-  node.append(name, make('small', player.coins + ' เหรียญ' + delta));
+  const mine=player.id===state.me;
+  const dealer=player.id===state.dealer;
+  if (mine) node.classList.add('is-me');
+  if (dealer) node.classList.add('is-dealer');
+  const role=[dealer?'เจ้ามือ':'',mine?'คุณ':''].filter(Boolean).join(' · ');
+  const portrait=make('span',player.avatar||'♠','seat-avatar');
+  if (!mine) {
+    const presence=make('span','','presence');
+    presence.dataset.online=String(player.online);
+    presence.title=player.online?'ออนไลน์':'ออฟไลน์';
+    presence.setAttribute('aria-label',presence.title);
+    portrait.append(presence);
+  }
+  const name=make('strong',player.name,'seat-name');
+  name.title=player.name;
+  const balance=make('small','◉ '+coinNumber.format(player.coins)+' เหรียญ','seat-balance');
+  node.append(portrait,name,balance);
+  if(role) node.append(make('small',role,'seat-role'));
   if (state.turn===player.id) {
     node.classList.add('active-turn');
     node.prepend(make('span','','turn-ring'));
@@ -324,11 +335,14 @@ function seat(player, state) {
     node.append(cards(shown));
   }
   if (!player.active && state.phase==='playing') node.append(make('small','รอรอบถัดไป'));
-  if (player.outcome) node.append(make('small',outcomes[player.outcome],player.outcome));
+  if (player.outcome) {
+    const value=player.change||0;
+    const delta=(value>0?'+':value<0?'−':'')+coinNumber.format(Math.abs(value));
+    node.append(make('small',outcomes[player.outcome]+' '+delta,player.outcome));
+  }
   const detail = (!player.viewing ? handLabel(player.hand) : '') || (state.phase === 'playing' && !player.bet && player.id !== state.dealer
     ? 'พักรอบนี้' : player.bet ? 'ลง ' + player.bet : '');
   if (detail) node.append(make('small', detail));
-  if(player.id!==state.me) node.append(make('small',player.online?'ออนไลน์':'ออฟไลน์'));
   if (state.requests.includes(player.id)) node.append(make('small', 'ขอเป็นเจ้ามือ'));
   return node;
 }
@@ -466,7 +480,7 @@ function show(next) {
   get('lobby').hidden = true;
   get('game').hidden = false;
   get('room-code').textContent = room.code;
-  get('room-code').title = room.rules.name;
+  get('room-name-title').textContent=room.rules.name;
   connect(room.code);
   const me = room.players.find(player => player.id === room.me);
   const dealer = room.players.find(player => player.id === room.dealer);
@@ -479,18 +493,24 @@ function show(next) {
     +(room.turn===room.me?' · ตาของคุณ':'');
   get('status').textContent = status;
   const total = room.players.reduce((sum, player) => sum + player.bet, 0);
-  const info = [room.rules.name,room.players.length+'/'+room.rules.seats+' คน','ลิมิต '+room.limit,
-    'ลงรวม '+total,playing ? 'ไพ่เหลือ '+room.remaining : ''];
-  get('table-info').textContent=info.filter(Boolean).join(' · ');
-  get('table-scroll').classList.toggle('wide-table',room.players.length>8);
+  const info=[['ผู้เล่น',room.players.length+'/'+room.rules.seats],['ลิมิต',room.limit],['ชิปบนโต๊ะ',total]];
+  if(playing) info.push(['ไพ่เหลือ',room.remaining]);
+  get('table-info').replaceChildren(...info.map(([label,value])=>{
+    const tile=make('div','','table-metric');
+    tile.append(make('strong',typeof value==='number'?coinNumber.format(value):value),make('small',label));
+    return tile;
+  }));
+  get('table-scroll').classList.toggle('wide-table',room.players.length>6);
   get('felt').dataset.motion=room.rules.animation;
   get('felt').dataset.stage=room.stage;
   const others = room.players.filter(player => player.id !== room.me);
   const columns = Math.ceil(room.players.length / 2);
-  get('felt').style.setProperty('--table-width', Math.max(300, columns * 82 + 44) + 'px');
-  get('felt').style.setProperty('--seats', Math.max(1, columns));
-  get('seats-top').replaceChildren(...others.slice(0, columns).map(player => seat(player, room)));
-  get('seats-bottom').replaceChildren(...[me, ...others.slice(columns)].map(player => seat(player, room)));
+  get('felt').style.setProperty('--table-width', Math.max(295, columns * 96 + 36) + 'px');
+  const top=others.slice(0,columns);
+  const bottom=others.slice(columns);
+  bottom.splice(Math.floor(bottom.length/2),0,me);
+  get('seats-top').replaceChildren(...top.map(player=>seat(player,room)));
+  get('seats-bottom').replaceChildren(...bottom.map(player=>seat(player,room)));
   get('mine').replaceChildren(make('strong', 'คุณมี ' + me.coins + ' เหรียญ'));
   if(me.viewing) openHand(me,true);
   else if(privateHand.open && privateHandKey!==room.code+':'+room.roundId+':'+me.cards.length+':false') privateHand.close();

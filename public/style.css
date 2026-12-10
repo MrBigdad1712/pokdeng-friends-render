@@ -222,3 +222,51 @@ body:has(#turn-panel:not([hidden])){padding-bottom:220px}
   .summary-player .card{width:46px;height:62px;font-size:.95rem}
   .summary-delta{grid-column:2;grid-row:1 / span 2}
 }
+
+/* The rim, rail and felt use separate surfaces so each seat reads clearly. */
+#game{max-width:1050px;margin:auto}
+#game .room-head{margin:0 0 8px;align-items:flex-end}
+.room-identity h1{font-size:clamp(1.45rem,5vw,2.35rem);overflow-wrap:anywhere}
+.room-identity p{font-size:.94rem;margin-top:2px}
+.room-identity p strong{color:#215c4c;letter-spacing:.09em;font-variant-numeric:tabular-nums}
+#game .room-tools{padding-bottom:2px}
+#table-scroll{container-type:inline-size;padding:16px 5px 18px}
+#felt{--rail:#bd925b;isolation:isolate;position:relative;grid-template-rows:minmax(121px,auto) minmax(148px,auto) minmax(121px,auto);gap:3px;padding:10px 14px;border:4px solid #d1a668;border-radius:clamp(32px,8vw,86px);color:#fff6de;background:radial-gradient(ellipse at 50% 44%,#2e8670 0,#195d4e 62%,#154438 100%);box-shadow:inset 0 0 0 2px #6a4830,inset 0 0 0 8px #dcb580,inset 0 0 0 10px #754d38,inset 0 0 48px #0d362e,0 8px 14px #4f362535}
+#felt::before{content:'';position:absolute;inset:16px;border:1px solid #f5e0a260;border-radius:inherit;pointer-events:none;z-index:-1;background:repeating-linear-gradient(145deg,#fff2c604 0 1px,transparent 1px 4px)}
+#felt .seats{display:flex;justify-content:center;align-items:stretch;gap:clamp(5px,1vw,10px);margin:4px 8px}
+#felt .seat{display:flex;flex:1 1 89px;max-width:144px;min-width:0;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:7px 4px;border-radius:14px;border:1px solid #f2d48a55;background:#103d34;color:#fff7e5;box-shadow:0 4px 7px #0a2d27aa}
+#felt .seat.is-me{border-color:#99dbb6;background:#174f43}
+#felt .seat.is-dealer{border-color:#e4bc61;background:#51402e}
+#felt .seat.active-turn{outline:2px solid #fbd77f;box-shadow:0 0 17px #fbd77376}
+#felt .seat-name{max-width:100%;font-size:clamp(.86rem,2vw,1rem)}
+#felt .seat small{max-width:100%;color:#dce9d8}
+#felt .seat .seat-balance{color:#f9db88;font-variant-numeric:tabular-nums}
+#felt .seat .seat-role{color:#fff5df;border:1px solid #ffe7a45c;border-radius:100px;padding:0 5px;line-height:1.3}
+#felt .seat .win{color:#a9ebbe}
+#felt .seat .lose{color:#ffc3ac}
+#felt .seat .cards{flex-wrap:nowrap;gap:2px;margin:2px 0}
+.seat-avatar{position:relative;display:grid;place-items:center;width:31px;height:31px;border:1px solid #f6d88b91;border-radius:50%;background:#fff3cf;color:#245449;font-size:1.09rem;line-height:1;box-shadow:0 2px 5px #082720a0}
+.presence{position:absolute;right:-1px;bottom:-1px;width:9px;height:9px;border:1px solid #143c32;border-radius:50%;background:#b6ada0}
+.presence[data-online=true]{background:#61d394}
+#felt .turn-ring{width:16px;height:16px;background:conic-gradient(#ffe48d var(--turn-progress,100%),#467364 0);box-shadow:inset 0 0 0 3px #164337}
+#felt .felt-center{position:sticky;left:12px;justify-self:start;width:min(100%,calc(100cqi - 38px));margin:0;padding:9px 3px;text-align:center}
+.table-medallion{margin:0 auto 3px;width:41px;height:41px;display:grid;place-items:center;border-radius:50%;border:1px solid #f2dc9b80;box-shadow:0 0 0 3px #eec98825;color:#fae1a2;font-size:1.46rem;line-height:1;background:#163f3473}
+#felt #status{font-size:clamp(1rem,3vw,1.26rem);color:#fff7dd}
+#felt #table-info{display:flex;justify-content:center;gap:5px;margin:7px auto 0;color:#fff1ce}
+.table-metric{display:grid;justify-items:center;min-width:0;min-height:39px;padding:2px clamp(4px,2vw,14px);border:1px solid #e5ce905c;border-radius:9px;background:#103e3499;line-height:1.25}
+.table-metric strong{font-size:.94rem;font-variant-numeric:tabular-nums}
+.table-metric small{font-size:.73rem;white-space:nowrap;color:#f1e8d0}
+#felt #timer{color:#ffe29a}
+#felt #timer:empty{min-height:0}
+#felt #chip-drop{margin-top:6px;color:#fff8df;border-color:#f0d79494;background:#19473ccc;font-size:.95rem}
+#felt #chip-drop.chip-over{color:#3b2a12;background:#ffe5a1}
+#game .player-controls{border:1px solid #d3c2a0;border-radius:21px;background:#fffdf5;box-shadow:0 5px 16px #5c402b13}
+@media(max-width:650px){
+  #game .room-head{gap:8px}
+  #game .room-tools{gap:4px}
+  #game .room-tools button{font-size:.86rem}
+  #table-scroll{padding:12px 2px 14px}
+  #felt{padding:9px 11px;grid-template-rows:minmax(111px,auto) minmax(135px,auto) minmax(111px,auto)}
+  #felt .seats{margin-inline:3px}
+  #felt .seat{border-radius:11px}
+}
