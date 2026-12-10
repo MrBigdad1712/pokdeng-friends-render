@@ -213,7 +213,7 @@ function finishChoice(room,state,player,choice) {
   for (const item of drawn) item.cards.push(room.deck.pop());
   if (room.rules.squeeze && drawn.some(item=>!item.ai)) {
     room.turn=null;
-    transition(room,'DRAW_VIEWING',12000);
+    transition(room,'DRAW_VIEWING');
   } else advance(room,state);
 }
 function tick(room,state) {
@@ -286,7 +286,8 @@ function startRound(room,state) {
     item.done=hand(item.cards,room.rules.special).pok;
     item.lastPlayed=room.round;
   }
-  transition(room,'CARD_VIEWING',room.rules.squeeze ? 15000 : room.rules.animation==='off' ? 50 : room.rules.animation==='fast' ? 2000 : 5000);
+  const previewDelay=room.rules.animation==='off' ? 50 : room.rules.animation==='fast' ? 2000 : 5000;
+  transition(room,'CARD_VIEWING',room.rules.squeeze ? 0 : previewDelay);
 }
 function move(room,user,action,data,state) {
   const player=room.players.find(item=>item.id===user.id);

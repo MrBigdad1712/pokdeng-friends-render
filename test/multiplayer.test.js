@@ -75,6 +75,8 @@ test('online room, private cards, timed turns, 17 active seats, idempotency and 
     await change(0,'settings',{rules:{...state.rules,seconds:5,animation:'off',mode:'practice'}});
     for(let i=1;i<20;i++) await change(i,'bet',{amount:1});
     await change(0,'start');
+    assert.equal(state.stage,'CARD_VIEWING');
+    assert.equal(Boolean(state.deadline),false);
     assert.equal(state.players.filter(p=>p.active).length,17);
     assert.equal(state.remaining,18);
     assert(state.players.slice(1).every(player=>player.cards.every(card=>card===null)));
@@ -106,6 +108,7 @@ test('online room, private cards, timed turns, 17 active seats, idempotency and 
       if(personal.options.draw) {
         await change(current,'draw');
         assert.equal(state.stage,'DRAW_VIEWING');
+        assert.equal(Boolean(state.deadline),false);
         assert.equal(state.players[current].viewing,true);
         assert.equal(state.players[current].cards.length,3);
         const observer=(current+1)%20;

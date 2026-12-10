@@ -385,7 +385,6 @@ setInterval(()=>{
   if(!room) return;
   const remaining = Math.max(0, room.deadline-Date.now()-serverOffset);
   get('timer').textContent=room.deadline?'เหลือ '+Math.ceil(remaining/1000)+' วินาที':'';
-  get('private-timer').textContent=privateHandKey.endsWith(':true') ? get('timer').textContent : '';
   for(const ring of document.querySelectorAll('.turn-ring')) ring.style.setProperty('--turn-progress',Math.min(1,remaining/(room.rules.seconds*1000))*100+'%');
 },200);
 function showAccount(next) {
