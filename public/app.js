@@ -125,8 +125,12 @@ function seat(player, state) {
   name.title = player.name + role;
   const delta = player.change ? ' (' + (player.change > 0 ? '+' : '') + player.change + ')' : '';
   node.append(name, make('small', player.coins + ' เหรียญ' + delta));
-  if (state.turn===player.id) node.classList.add('active-turn');
+  if (state.turn===player.id) {
+    node.classList.add('active-turn');
+    node.prepend(make('span','','turn-ring'));
+  }
   if (player.cards.length) node.append(cards(player.cards));
+  if (!player.active && state.phase==='playing') node.append(make('small','รอรอบถัดไป'));
   if (player.outcome) node.append(make('small',outcomes[player.outcome],player.outcome));
   const detail = handLabel(player.hand) || (state.phase === 'playing' && !player.bet && player.id !== state.dealer
     ? 'พักรอบนี้' : player.bet ? 'ลง ' + player.bet : '');
@@ -206,6 +210,7 @@ function show(next) {
 
   const actions = get('actions');
   actions.replaceChildren();
+  actions.classList.toggle('has-turn',Boolean(room.options.draw||room.options.stand));
   if (playing) {
     if (room.options.draw) actions.append(action('จั่ว 1 ใบ','draw'));
     if (room.options.stand) actions.append(action('อยู่','stand',true));
@@ -321,7 +326,9 @@ function poll() {
 }
 setInterval(()=>{
   if(!room) return;
-  get('timer').textContent=room.deadline?'เหลือ '+Math.max(0,Math.ceil((room.deadline-Date.now()-serverOffset)/1000))+' วินาที':'';
+  const remaining = Math.max(0, room.deadline-Date.now()-serverOffset);
+  get('timer').textContent=room.deadline?'เหลือ '+Math.ceil(remaining/1000)+' วินาที':'';
+  for(const ring of document.querySelectorAll('.turn-ring')) ring.style.setProperty('--turn-progress',Math.min(1,remaining/(room.rules.seconds*1000))*100+'%');
 },200);
 function showAccount(next) {
   account = next?.name ? next : null;

@@ -48,6 +48,7 @@ async function authenticate(req, path, data) {
       delete account.salt;
       delete account.hash;
       account.session = randomBytes(24).toString('hex');
+      account.sessionExpires = Date.now()+30*86400_000;
       return account;
     });
   }
@@ -55,7 +56,7 @@ async function authenticate(req, path, data) {
   const passwordHash = await bcrypt.hash(password, 11);
   return updateState(state => {
     if (state.accounts[key]) fail('ชื่อนี้มีบัญชีแล้ว ให้กดเข้าสู่ระบบ', 409);
-    return state.accounts[key] = { id: key, name: raw, coins: 500, bcrypt: passwordHash, session: randomBytes(24).toString('hex') };
+    return state.accounts[key] = { id: key, name: raw, coins: 500, bcrypt: passwordHash, session: randomBytes(24).toString('hex'), sessionExpires: Date.now()+30*86400_000 };
   });
 }
 
@@ -147,6 +148,7 @@ function settle(room,state) {
   transition(room,'SETTLEMENT');
   const dealer = room.players.find(player => player.id === room.dealer);
   const house = hand(dealer.cards,room.rules.special);
+  let dealerDelta=0;
   for (const player of room.players) {
     if (player === dealer || !player.cards.length) continue;
     const own = hand(player.cards,room.rules.special);
@@ -154,10 +156,11 @@ function settle(room,state) {
     player.outcome = comparison > 0 ? 'win' : comparison < 0 ? 'lose' : 'tie';
     const difference = player.bet * (comparison > 0 ? own.multiplier : comparison < 0 ? -house.multiplier : 0);
     player.change = room.rules.mode === 'practice' ? 0 : difference;
+    dealerDelta-=difference;
     dealer.change -= player.change;
   }
   dealer.outcome = room.players.every(player => player === dealer || !player.cards.length || player.outcome === 'tie') ? 'tie'
-    : dealer.change > 0 ? 'win' : dealer.change < 0 ? 'lose' : 'tie';
+    : dealerDelta > 0 ? 'win' : dealerDelta < 0 ? 'lose' : 'tie';
   for (const player of room.players.filter(item=>item.cards.length && !item.ai)) {
     const account=state.accounts[player.id];
     account.coins+=player.change;
@@ -265,7 +268,7 @@ function startRound(room,state) {
     item.done=hand(item.cards,room.rules.special).pok;
     item.lastPlayed=room.round;
   }
-  transition(room,'CARD_VIEWING',room.rules.animation==='off' ? 50 : room.rules.animation==='fast' ? 500 : 1100);
+  transition(room,'CARD_VIEWING',room.rules.animation==='off' ? 50 : room.rules.animation==='fast' ? 2000 : 5000);
 }
 function move(room,user,action,data,state) {
   const player=room.players.find(item=>item.id===user.id);
@@ -365,9 +368,22 @@ function move(room,user,action,data,state) {
 }
 function currentAccount(state,session) {
   const account=session && state.accounts[session.id];
-  return account?.session && account.session===session.token ? account : null;
+  return account?.session && account.session===session.token && (!account.sessionExpires || account.sessionExpires>Date.now()) ? account : null;
 }
 const connections=new Map();
+const requestBuckets=new Map();
+function allowRequest(key,limit) {
+  const second=Math.floor(Date.now()/1000);
+  const current=requestBuckets.get(key);
+  if (current?.second===second) return ++current.uses<=limit;
+  if(requestBuckets.size>=2000) for(const [item,bucket] of requestBuckets) if(bucket.second!==second) requestBuckets.delete(item);
+  if(requestBuckets.size>=4000) return false;
+  requestBuckets.set(key,{second,uses:1});
+  return true;
+}
+function clientAddress(req){
+  return process.env.RENDER==='true' ? (req.headers['x-forwarded-for']||'').split(',').at(-1).trim()||req.socket.remoteAddress : req.socket.remoteAddress;
+}
 function online(id) {
   return [...connections.values()].some(client=>client.user===id && client.socket.readyState===1);
 }
@@ -390,6 +406,7 @@ const server = createServer(async (req, res) => {
       return res.end(body);
     }
     if (req.method === 'GET' && path === '/health') return send(res, { ok: true });
+    if (!allowRequest(req.method+':'+clientAddress(req),req.method==='GET'?160:80)) fail('มีคำขอมากเกินไป ลองใหม่อีกครั้ง',429);
     const session = profile(req);
     const secure = process.env.RENDER === 'true' ? '; Secure' : '';
     if (req.method === 'POST' && /^\/api\/(register|login)$/.test(path)) {
@@ -548,6 +565,7 @@ server.on('upgrade',async (req,socket,head)=>{
   try {
     const match=req.url?.match(/^\/live\/(\d{6})$/);
     const origin=req.headers.origin && new URL(req.headers.origin);
+    if (!allowRequest('ws:'+clientAddress(req),50)) return socket.destroy();
     if (!match || !origin || origin.host!==req.headers.host) return socket.destroy();
     const state=await readState();
     const user=currentAccount(state,profile(req));
