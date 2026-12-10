@@ -42,17 +42,19 @@
 <div class="suits" aria-hidden="true">♠ <span>♥</span> <span>♦</span> ♣</div>
 <p id="status" aria-live="polite"></p>
 <div id="table-info"></div><div id="timer" aria-label="เวลาที่เหลือ"></div>
+<div id="chip-drop" hidden>วางชิปตรงนี้ <strong id="table-bet"></strong></div>
 </div>
 <div class="seats" id="seats-bottom"></div>
 </div>
 </div>
 <div class="panel player-controls">
-<div id="mine"></div>
 <form id="bet-form" class="coin-form" hidden>
-<label for="bet">เหรียญที่ลง</label>
-<div class="join"><input id="bet" type="number" inputmode="numeric" min="0" step="1" required><button>บันทึก</button></div>
-<small>ใส่ 0 เพื่อพักรอบนี้</small>
+<div class="bet-summary"><strong>เลือกชิป</strong><output id="bet-total"></output></div>
+<div id="chip-tray" aria-label="ชิปสำหรับลงเหรียญ"></div>
+<small>แตะชิปหรือลากลงกลางโต๊ะ แล้วกดยืนยัน</small>
+<div class="join"><button class="secondary" id="clear-bet" type="button">ล้างชิป</button><button id="confirm-bet">ยืนยันลงชิป</button></div>
 </form>
+<div id="mine"></div>
 <form id="limit-form" class="coin-form" hidden>
 <label for="limit">ลิมิตต่อมือ</label>
 <div class="join"><input id="limit" type="number" inputmode="numeric" min="1" step="1" required><button class="secondary">ตั้งลิมิต</button></div>
@@ -64,6 +66,11 @@
 </form>
 </div>
 <div class="effect-bar"><button id="effect-open" class="secondary" type="button" hidden>✨ ส่งเอฟเฟกต์</button></div>
+</section>
+<section id="turn-panel" aria-label="ตาของคุณ" hidden>
+<div class="turn-panel-head"><strong>ตาของคุณ</strong><span id="turn-clock"></span></div>
+<div id="turn-cards"></div>
+<div id="turn-choices"></div>
 </section>
 <details id="chat-panel" hidden>
 <summary>แชตโต๊ะ</summary>

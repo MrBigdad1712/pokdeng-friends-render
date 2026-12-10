@@ -155,9 +155,7 @@ function view(room, id) {
   };
 }
 function needsCardView(room,player) {
-  const stage = room.paused?.stage ?? room.stage;
-  return room.phase==='playing' && room.rules.squeeze && !player.ai && player.cards.length > (player.viewed || 0)
-    && (player.cards.length===2 || stage==='DRAW_VIEWING');
+  return room.phase==='playing' && room.rules.squeeze && !player.ai && player.cards.length > (player.viewed || 0);
 }
 function finishViewing(room,state) {
   if (room.stage === 'CARD_VIEWING') {
@@ -227,19 +225,14 @@ function advance(room,state) {
   else settle(room,state);
 }
 function finishChoice(room,state,player,choice) {
-  const drawn=[];
   player.choice=choice;
   player.done=true;
+  if (choice==='draw') player.cards.push(room.deck.pop());
   if (room.stage==='PLAYER_TURN' && room.rules.turnMode==='parallel') {
     const others=room.players.filter(item=>item.id!==room.dealer && item.cards.length);
     if (others.some(item=>!item.done)) return;
-    for (const item of others) if (item.choice==='draw') drawn.push(item);
-  } else if (choice==='draw') drawn.push(player);
-  for (const item of drawn) item.cards.push(room.deck.pop());
-  if (room.rules.squeeze && drawn.some(item=>!item.ai)) {
-    room.turn=null;
-    transition(room,'DRAW_VIEWING');
-  } else advance(room,state);
+  }
+  advance(room,state);
 }
 function tick(room,state) {
   if (room.paused || !room.deadline || room.deadline>Date.now()) return false;

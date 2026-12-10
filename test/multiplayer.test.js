@@ -127,12 +127,17 @@ test('online room, private cards, timed turns, 17 active seats, idempotency and 
       const personal=await status(current);
       if(personal.options.draw) {
         await change(current,'draw');
-        assert.equal(state.stage,'DRAW_VIEWING');
-        assert.equal(Boolean(state.deadline),false);
+        assert.notEqual(state.stage,'DRAW_VIEWING');
+        assert.notEqual(state.turn,state.players[current].id);
         assert.equal(state.players[current].viewing,true);
         assert.equal(state.players[current].cards.length,3);
         const observer=(current+1)%20;
         assert.deepEqual((await status(observer)).players[current].cards,[null,null,null]);
+        const successor=state.players.findIndex(p=>p.id===state.turn);
+        if(successor>=0) {
+          assert.equal((await status(successor)).options.stand,true);
+          await change(successor,'stand');
+        }
         await change(current,'viewed',{count:3});
       }
       else await change(current,'stand');

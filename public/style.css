@@ -158,3 +158,44 @@ dialog::backdrop,#private-hand::backdrop{background:#173a3566;backdrop-filter:bl
 #private-hand .portrait-card .card-flap{z-index:1}
 .seat .portrait-card,.seat .hidden-card{width:23px;height:33px}
 .turn-hint{align-self:center;font-size:.88rem}
+
+/* Large controls keep the table playable one-handed. */
+#turn-panel{position:fixed;z-index:5;inset:auto 50% max(10px,env(safe-area-inset-bottom)) auto;transform:translateX(50%);width:min(520px,calc(100% - 20px));max-height:calc(100dvh - 24px);overflow:auto;background:#fff9e9;color:var(--cream);border:2px solid #d6a652;border-radius:22px;padding:12px 16px 14px;box-shadow:0 12px 38px #173d3670}
+#turn-panel:not([data-motion=off]){animation:turn-rise .26s ease-out both}
+@keyframes turn-rise{from{transform:translate(50%,20px);opacity:.2}}
+body:has(#turn-panel:not([hidden])){padding-bottom:220px}
+.turn-panel-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:1.25rem}
+#turn-clock{font-size:1rem;font-weight:700;color:#855519;font-variant-numeric:tabular-nums}
+#turn-cards .cards{margin:6px 0 10px}
+#turn-cards .card{width:clamp(54px,16vw,81px);height:clamp(73px,22vw,109px);font-size:1.1rem}
+#turn-cards .card-index{padding:3px 4px}
+#turn-choices{display:flex;gap:10px}
+#turn-choices button{flex:1;min-height:56px;font-size:1.25rem}
+#bet-form{max-width:440px;margin-bottom:14px}
+.bet-summary{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:1.06rem}
+#bet-total{font-weight:800;color:var(--jade)}
+#chip-tray{display:flex;justify-content:space-around;gap:5px;padding:6px 0;align-items:center}
+.bet-chip{display:grid;place-items:center;width:clamp(42px,12vw,61px);min-height:0;aspect-ratio:1;padding:0;border-radius:50%;border:4px dashed #fff8e6;background:var(--chip-color);color:#fff;font-size:1.12rem;font-weight:900;line-height:1;box-shadow:inset 0 0 0 2px #fff8e6,0 3px 5px #263d3850;touch-action:none;user-select:none}
+.bet-chip:enabled:hover{background:var(--chip-color);box-shadow:inset 0 0 0 2px #fff8e6,0 5px 8px #263d3870}
+.chip-1{--chip-color:#256b61}.chip-2{--chip-color:#275994}.chip-5{--chip-color:#7345a0}.chip-10{--chip-color:#a84735}.chip-20{--chip-color:#805414}
+.chip-ghost{position:fixed;z-index:20;pointer-events:none;transform:translate(-50%,-50%);opacity:.92}
+#chip-drop{width:max-content;max-width:100%;margin:3px auto;padding:4px 12px;border:2px dashed #26664c;border-radius:14px;color:#123d2d;background:#ffffff45;font-weight:750}
+#chip-drop.chip-over{background:#fff2bb;border-style:solid}
+#chip-drop strong{margin-inline-start:7px}
+#bet-form .join{grid-template-columns:1fr 1.4fr}
+#mine{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap}
+@media(max-width:650px){
+  main{width:calc(100% - 16px);padding-top:11px}
+  body{font-size:17px}
+  button,input,select{min-height:50px}
+  .room-tools button{min-height:44px;padding:6px 10px}
+  .felt{grid-template-rows:118px minmax(124px,auto) 118px}
+  .seat{padding:5px 3px}
+  .seat strong{font-size:.91rem}
+  .seat small{font-size:.79rem}
+  .seat .card,.seat .portrait-card,.seat .hidden-card{width:25px;height:35px;font-size:10px}
+  #status{font-size:1.08rem}
+  #table-info,#timer{font-size:.95rem}
+  #private-hand #private-confirm{width:min(100%,360px);font-size:1.18rem;min-height:55px}
+}
+@media(max-height:460px){#turn-panel{padding:6px 12px}#turn-cards .card{height:62px;width:46px}#turn-choices button{min-height:45px}}

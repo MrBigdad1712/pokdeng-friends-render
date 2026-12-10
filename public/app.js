@@ -15,6 +15,9 @@ let refreshing=false;
 let audioContext;
 let sound=false;
 let privateHandKey='';
+let turnKey='';
+let betDraft=0;
+let chipDrag;
 let muted=new Set();
 const effectOptions={
   boom:['💣','💥','ระเบิดปุ้ง'], bonk:['🔨','⭐','โป๊กด้วยค้อนการ์ตูน'],
@@ -307,6 +310,79 @@ function setInput(id, value, max) {
     input.dataset.saved = value;
   }
 }
+function renderBet() {
+  const me=room.players.find(player=>player.id===room.me);
+  const limit=Math.min(room.limit,cap(me));
+  betDraft=Math.min(betDraft,limit);
+  get('bet-total').textContent=betDraft+' / '+limit+' เหรียญ';
+  get('table-bet').textContent=betDraft+' เหรียญ';
+  get('confirm-bet').disabled=betDraft===me.bet;
+  for(const chip of get('chip-tray').children) chip.disabled=Number(chip.value)>limit-betDraft;
+}
+function addChip(value) {
+  if(get('bet-form').hidden || !room) return;
+  betDraft+=value;
+  renderBet();
+}
+for(const value of [1,2,5,10,20]) {
+  const chip=make('button',String(value),'bet-chip chip-'+value);
+  chip.type='button';
+  chip.value=value;
+  chip.setAttribute('aria-label','เพิ่ม '+value+' เหรียญ');
+  chip.addEventListener('click',event=>{
+    if(!event.detail || !chipDrag?.moved) addChip(value);
+    chipDrag=null;
+  });
+  chip.addEventListener('pointerdown',event=>{
+    if(event.button!==0) return;
+    chipDrag={x:event.clientX,y:event.clientY,moved:false,ghost:null};
+    chip.setPointerCapture(event.pointerId);
+  });
+  chip.addEventListener('pointermove',event=>{
+    if(!chip.hasPointerCapture(event.pointerId) || !chipDrag) return;
+    if(!chipDrag.moved && Math.hypot(event.clientX-chipDrag.x,event.clientY-chipDrag.y)<9) return;
+    chipDrag.moved=true;
+    if(!chipDrag.ghost) {
+      chipDrag.ghost=make('span',String(value),'bet-chip chip-'+value+' chip-ghost');
+      chipDrag.ghost.setAttribute('aria-hidden','true');
+      document.body.append(chipDrag.ghost);
+    }
+    chipDrag.ghost.style.left=event.clientX+'px';
+    chipDrag.ghost.style.top=event.clientY+'px';
+    get('chip-drop').classList.toggle('chip-over',Boolean(document.elementFromPoint(event.clientX,event.clientY)?.closest('.felt-center')));
+  });
+  chip.addEventListener('pointerup',event=>{
+    if(chipDrag?.moved && document.elementFromPoint(event.clientX,event.clientY)?.closest('.felt-center')) addChip(value);
+  });
+  chip.addEventListener('lostpointercapture',()=>{
+    chipDrag?.ghost?.remove();
+    get('chip-drop').classList.remove('chip-over');
+  });
+  get('chip-tray').append(chip);
+}
+get('clear-bet').onclick=()=>{
+  betDraft=0;
+  renderBet();
+};
+function renderTurn(me) {
+  const panel=get('turn-panel');
+  if(!room.options.draw && !room.options.stand) {
+    panel.hidden=true;
+    turnKey='';
+    return;
+  }
+  const key=room.code+':'+room.roundId+':'+room.stage;
+  if(turnKey===key && !panel.hidden) return;
+  turnKey=key;
+  panel.dataset.motion=room.rules.animation;
+  get('turn-cards').replaceChildren(cards(me.cards));
+  const choices=get('turn-choices');
+  choices.replaceChildren();
+  if(room.options.draw) choices.append(action('จั่ว 1 ใบ','draw'));
+  if(room.options.stand) choices.append(action('อยู่','stand',true));
+  panel.hidden=false;
+  navigator.vibrate?.([110,65,110]);
+}
 function show(next) {
   serverOffset=next.now-Date.now();
   if(room?.code===next.code && room.version>next.version) return;
@@ -357,22 +433,22 @@ function show(next) {
   }
 
   get('bet-form').hidden = !waiting || isDealer;
+  get('chip-drop').hidden = !waiting || isDealer;
   get('limit-form').hidden = !waiting || !isDealer;
   if (previous?.code !== room.code || previous.phase !== room.phase || previous.dealer !== room.dealer) {
-    delete get('bet').dataset.saved;
     delete get('limit').dataset.saved;
   }
   if (waiting) {
-    setInput('bet', me.bet, Math.min(room.limit, cap(me)));
+    if(!previous || previous.code!==room.code || previous.phase!==room.phase || previous.dealer!==room.dealer
+      || previous.players.find(player=>player.id===room.me)?.bet!==me.bet) betDraft=me.bet;
+    if(!isDealer) renderBet();
     setInput('limit', room.limit, cap(me));
   }
 
   const actions = get('actions');
   actions.replaceChildren();
-  actions.classList.toggle('has-turn',Boolean(room.options.draw||room.options.stand));
+  renderTurn(me);
   if (playing) {
-    if (room.options.draw) actions.append(action('จั่ว 1 ใบ','draw'));
-    if (room.options.stand) actions.append(action('อยู่','stand',true));
     if (me.active && !me.viewing && !room.options.draw && !room.options.stand && !room.paused) {
       const current=room.players.find(player=>player.id===room.turn);
       const wait=me.hand?.pok ? 'ได้ป๊อกแล้ว รอเปิดผล'
@@ -406,7 +482,7 @@ function show(next) {
 }
 get('bet-form').addEventListener('submit', event => {
   event.preventDefault();
-  submitMove('bet', { amount: get('bet').valueAsNumber });
+  submitMove('bet', { amount: betDraft });
 });
 get('limit-form').addEventListener('submit', event => {
   event.preventDefault();
@@ -436,6 +512,8 @@ get('entry').addEventListener('submit', event => {
   });
 });
 function lobby() {
+  get('turn-panel').hidden=true;
+  turnKey='';
   privateHand.close();
   effectDialog.close();
   document.querySelectorAll('.table-effect').forEach(effect=>effect.remove());
@@ -507,6 +585,7 @@ setInterval(()=>{
   if(!room) return;
   const remaining = Math.max(0, room.deadline-Date.now()-serverOffset);
   get('timer').textContent=room.deadline?'เหลือ '+Math.ceil(remaining/1000)+' วินาที':'';
+  get('turn-clock').textContent=get('timer').textContent;
   for(const ring of document.querySelectorAll('.turn-ring')) ring.style.setProperty('--turn-progress',Math.min(1,remaining/(room.rules.seconds*1000))*100+'%');
 },200);
 function showAccount(next) {
